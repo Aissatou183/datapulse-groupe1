@@ -1,9 +1,11 @@
-"""DAG d'ingestion batch ERA5 (étape 1) : API Open-Meteo -> HDFS (bronze) -> table Iceberg bronze.
+"""DAG d'ingestion batch ERA5 (etape 1) : API Open-Meteo -> HDFS (bronze) -> table Iceberg bronze.
 
-Paramètre `annees` : liste d'années à ingérer. Vide = année de la date d'exécution.
-Relance d'une date passée : Trigger DAG avec la date voulue ; relancer la même date ne duplique rien.
-Chargement historique : lancer le DAG avec par exemple {"annees": [1990, 1991, 1992]} jour après jour,
-à cause du quota quotidien de l'API.
+Parametre `annees` : liste d'annees a ingerer. Vide = annee de la date d'execution.
+Relance d'une date passee : Trigger DAG avec la date voulue ; relancer la meme date ne duplique rien.
+Chargement historique : lancer le DAG avec par exemple {"annees": [1990, 1991, 1992]} jour apres jour,
+a cause du quota quotidien de l'API.
+Alerte : en cas d'echec definitif d'une tache, une ligne est ecrite dans les logs de la tache
+et dans /opt/airflow/logs/alertes.log.
 """
 import subprocess
 import sys
@@ -15,14 +17,26 @@ from airflow.sdk import Param, dag, task
 sys.path.insert(0, "/opt/airflow/ingestion/era5")
 
 
+def alerter_echec(context):
+    """Appelee par Airflow quand une tache echoue (apres ses reprises)."""
+    ti = context["task_instance"]
+    message = (f"ECHEC dag={ti.dag_id} tache={ti.task_id} "
+               f"date={context.get('ds')} essai={ti.try_number} "
+               f"erreur={context.get('exception')}")
+    print(message)
+    with open("/opt/airflow/logs/alertes.log", "a", encoding="utf-8") as f:
+        f.write(f"{pendulum.now('UTC').isoformat()} {message}\n")
+
+
 @dag(
     dag_id="ingestion_era5",
     schedule="@daily",
     start_date=pendulum.datetime(2026, 12, 1, tz="UTC"),
     catchup=False,
     max_active_runs=1,
-    params={"annees": Param([], type="array", description="Années à ingérer (vide = année courante)")},
-    default_args={"retries": 3, "retry_delay": timedelta(minutes=30)},
+    params={"annees": Param([], type="array", description="Annees a ingerer (vide = annee courante)")},
+    default_args={"retries": 3, "retry_delay": timedelta(minutes=30),
+                  "on_failure_callback": alerter_echec},
     tags=["era5", "bronze"],
 )
 def ingestion_era5():
@@ -35,7 +49,7 @@ def ingestion_era5():
             telecharger.deposer_annee(int(annee), date)
         return date
 
-    @task(execution_timeout=timedelta(hours=1))
+    @task(execution_timeout=timedelta(hours=1), retries=2, retry_delay=timedelta(minutes=5))
     def charger_iceberg(date):
         subprocess.run([sys.executable, "/opt/airflow/ingestion/era5/charger_bronze.py", date], check=True)
 
