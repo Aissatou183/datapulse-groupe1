@@ -198,12 +198,14 @@ services:
 
   airflow:
     <<: *base
-    image: apache/airflow:3.3.0
+    image: datapulse/airflow:3.3.0
+    build: ./infra/airflow
     environment:
       <<: *airflow-env
       # chaîne vide = désactivé (la valeur "false" lancerait quand même la migration)
       _AIRFLOW_DB_MIGRATE: ""
       _AIRFLOW_WWW_USER_CREATE: ""
+      ICEBERG_DB_PASSWORD: ${ICEBERG_DB_PASSWORD:?créez le fichier .env}
     # trois processus dans un conteneur ; si l'un s'arrête, Docker relance le tout
     command:
       - bash
@@ -211,9 +213,10 @@ services:
       - "airflow api-server & airflow scheduler & airflow dag-processor & wait -n; exit 1"
     volumes:
       - ./airflow/dags:/opt/airflow/dags
+      - ./ingestion:/opt/airflow/ingestion:ro
       - airflow-logs:/opt/airflow/logs
     ports: ["127.0.0.1:8080:8080"]
-    mem_limit: 1792m
+    mem_limit: 2304m
     depends_on:
       airflow-init: { condition: service_completed_successfully }
 
