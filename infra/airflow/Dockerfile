@@ -10,3 +10,6 @@ ADD --chmod=644 $M/org/postgresql/postgresql/42.7.8/postgresql-42.7.8.jar /opt/j
 USER airflow
 # PySpark en version 3.5.x comme le cluster ; si 3.5.10 est introuvable sur PyPI, mettre 3.5.8
 RUN pip install --no-cache-dir pyspark==3.5.10
+USER root
+RUN chmod 755 /opt/jars
+USER airflow

@@ -1,7 +1,9 @@
-"""Charge les JSON bruts ERA5 d'un dossier HDFS daté dans la table Iceberg lake.bronze.era5_horaire.
+"""Charge les JSON bruts ERA5 d'un dossier HDFS date dans la table Iceberg lake.bronze.era5_horaire.
 
-Les valeurs sont chargées telles quelles (une ligne par heure, sans nettoyage).
-Idempotence : MERGE INTO sur (departement, heure_iso) ; relancer la même date ne crée aucun doublon.
+Les valeurs sont chargees telles quelles (une ligne par heure, sans nettoyage).
+Idempotence : MERGE INTO sur (departement, heure_iso, annee) ; relancer la meme date ne cree aucun doublon.
+Le nom de fichier est lu avec la colonne cachee _metadata.file_name (deterministe), car un MERGE
+refuse les colonnes de jointure issues de input_file_name() ou de reflect().
 """
 import os
 import sys
@@ -50,8 +52,7 @@ def charger(date_execution):
     brut = spark.read.option("multiLine", True).json(chemin)
 
     zip_cols = F.arrays_zip(F.col("hourly.time"), *[F.col(f"hourly.{v}") for v in VARS])
-    nom = F.expr("reflect('java.net.URLDecoder', 'decode', "
-                 "regexp_extract(input_file_name(), '([^/]+)$', 1), 'UTF-8')")
+    nom = F.expr("url_decode(_metadata.file_name)")
     df = (brut.select(F.col("latitude"), F.col("longitude"),
                       nom.alias("fichier_source"), F.explode(zip_cols).alias("r"))
           .select(
@@ -73,7 +74,7 @@ def charger(date_execution):
         WHEN MATCHED THEN UPDATE SET *
         WHEN NOT MATCHED THEN INSERT *""")
     n = spark.sql("SELECT COUNT(*) AS n FROM lake.bronze.era5_horaire").first()["n"]
-    print(f"Table bronze.era5_horaire : {n} lignes après chargement de date={date_execution}")
+    print(f"Table bronze.era5_horaire : {n} lignes apres chargement de date={date_execution}")
     spark.stop()
 
 
