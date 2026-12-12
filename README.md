@@ -38,3 +38,32 @@ système compris : à mesurer avec `docker stats`.
 
 ## À faire ensuite
 Reverse proxy HTTPS, comptes en lecture seule (Grafana, Kafdrop), lancement de Spark depuis Airflow.
+
+## Temps réel : producteur, streaming, Elasticsearch
+    docker compose up -d --build producteur spark-streaming
+    docker compose logs -f producteur spark-streaming
+
+Vérifications (le mot de passe `elastic` est dans `.env`) :
+
+    docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka:19092 --topic previsions-meteo --from-beginning --max-messages 2
+    curl -u elastic "http://localhost:9200/_cat/indices/datapulse-*?v"
+
+| Indicateur | Index Elasticsearch | Champ de temps |
+|---|---|---|
+| 4 | datapulse-temperature-1h | debut |
+| 5 | datapulse-humidite-region | debut |
+| 6 | datapulse-parcelles (alerte_stress) | debut |
+| 7 | datapulse-ecart-temperature | heure_prevue |
+| 8 | datapulse-pluie-hivernage | collecte |
+
+Indicateurs 7 et 8 : nécessitent la table `bronze.era5_horaire` (DAG `ingestion_era5`),
+avec l'année en cours et des années passées. Les références sont relues une fois par jour :
+après un nouveau chargement, `docker compose restart spark-streaming`.
+
+Indicateurs batch (1 à 3), quand les tables gold existent :
+
+    docker compose exec spark-streaming /opt/start.sh org.apache.spark.deploy.SparkSubmit --conf spark.cores.max=1 /opt/serving/publier_gold.py <table> <index> <colonnes clés>
+
+Hypothèses de simulation : temps accéléré (`ACCELERATION=24`) et irrigation aléatoire (`IRRIGATION=1`).
+
+Tests : `pip install pytest pyspark==3.5.10` puis `pytest tests/test_streaming.py`.
