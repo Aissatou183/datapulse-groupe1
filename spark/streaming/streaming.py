@@ -1,0 +1,221 @@
+"""Job Spark Structured Streaming (étapes 5 et 6).
+
+Kafka -> Iceberg bronze (brut), silver (valide), gold (agrégats) et Elasticsearch.
+Une seule application Spark héberge toutes les requêtes (spark.cores.max = 1).
+"""
+import csv
+import sys
+import time
+
+from pyspark.sql import SparkSession, functions as F
+
+sys.path.insert(0, "/opt/serving")
+
+import calculs
+import transformations as T
+from ecriture_es import ecrire
+from index_es import creer_index
+
+KAFKA = "kafka:19092"
+CHECKPOINTS = "hdfs://namenode:8020/checkpoints/streaming/"
+CSV_DEPARTEMENTS = "/opt/ref/departements.csv"
+ERA5 = "lake.bronze.era5_horaire"
+
+_FEN = "debut TIMESTAMP, fin TIMESTAMP"
+_REG = "code_region STRING, region STRING"
+TABLES = {
+    "lake.bronze.kafka_brut": (
+        "topic STRING, partition INT, offset BIGINT, cle STRING, value STRING, horodatage_kafka TIMESTAMP",
+        "topic, days(horodatage_kafka)"),
+    "lake.silver.capteurs": (T.SCHEMA_CAPTEUR, "days(horodatage)"),
+    "lake.silver.previsions": (T.SCHEMA_PREVISION, "days(collecte)"),
+    "lake.gold.humidite_parcelle_15min": (
+        _FEN + ", id_parcelle STRING, " + _REG + ", humidite_moyenne DOUBLE, nb_mesures BIGINT, "
+        "alerte_stress BOOLEAN, doc_id STRING", "days(debut)"),
+    "lake.gold.humidite_region_15min": (
+        _FEN + ", " + _REG + ", humidite_moyenne DOUBLE, nb_mesures BIGINT, doc_id STRING", "days(debut)"),
+    "lake.gold.temperature_max_1h": (
+        _FEN + ", " + _REG + ", temperature_max DOUBLE, nb_mesures BIGINT, doc_id STRING", "days(debut)"),
+    "lake.gold.ecart_temperature": (
+        _REG + ", heure_prevue TIMESTAMP, collecte TIMESTAMP, temperature_prevue DOUBLE, "
+        "normale DOUBLE, ecart DOUBLE, nb_annees INT, doc_id STRING", "days(heure_prevue)"),
+    "lake.gold.pluie_hivernage": (
+        _REG + ", date_comparaison DATE, collecte TIMESTAMP, cumul_mm DOUBLE, moyenne_mm DOUBLE, "
+        "ecart_mm DOUBLE, ecart_pct DOUBLE, situation STRING, nb_annees INT, complet BOOLEAN, "
+        "doc_id STRING", "years(date_comparaison)"),
+}
+
+
+def creer_tables(spark):
+    for espace in ("bronze", "silver", "gold"):
+        spark.sql("CREATE NAMESPACE IF NOT EXISTS lake." + espace)
+    for nom, (colonnes, partition) in TABLES.items():
+        spark.sql("CREATE TABLE IF NOT EXISTS %s (%s) USING iceberg PARTITIONED BY (%s)"
+                  % (nom, colonnes, partition))
+
+
+def fusionner(df, table, cles):
+    """MERGE idempotent : un lot rejoué après une panne met à jour au lieu de dupliquer."""
+    vue = "lot_" + table.replace(".", "_")
+    df.createOrReplaceTempView(vue)
+    condition = " AND ".join("t.%s = s.%s" % (c, c) for c in cles)
+    df.sparkSession.sql(
+        "MERGE INTO %s t USING %s s ON %s WHEN MATCHED THEN UPDATE SET * "
+        "WHEN NOT MATCHED THEN INSERT *" % (table, vue, condition))
+
+
+class References:
+    """Normales ERA5 gardées en mémoire du driver, recalculées une fois par jour."""
+
+    def __init__(self):
+        self.normales, self.pluie, self.charge_le = {}, {}, None
+
+    def actualiser(self, spark):
+        if self.charge_le and time.time() - self.charge_le < 86400:
+            return
+        if not spark.catalog.tableExists(ERA5):
+            print("Table ERA5 absente : indicateurs croisés en attente.")
+            return
+        with open(CSV_DEPARTEMENTS, encoding="utf-8") as f:
+            lignes = [(l["departement"], l["region"]) for l in csv.DictReader(f)]
+        regions = spark.createDataFrame(lignes, "departement STRING, region STRING")
+        era5 = spark.table(ERA5).join(F.broadcast(regions), "departement")
+        annee = time.gmtime().tm_year
+
+        normales = (era5.where(F.col("annee") < annee)
+                    .groupBy("region", F.substring("heure_iso", 6, 2).alias("mois"),
+                             F.substring("heure_iso", 12, 2).alias("heure"))
+                    .agg(F.avg("temperature_2m").alias("normale"),
+                         F.countDistinct("annee").alias("n")).collect())
+        pluies = (era5.where(F.substring("heure_iso", 6, 5).between(
+                      calculs.DEBUT_HIVERNAGE, calculs.FIN_HIVERNAGE))
+                  .groupBy("region", "annee", F.substring("heure_iso", 6, 5).alias("jour"))
+                  .agg((F.sum("precipitation") / F.countDistinct("departement")).alias("mm")).collect())
+
+        self.normales = {(r["region"], int(r["mois"]), int(r["heure"])): (r["normale"], r["n"])
+                         for r in normales}
+        self.pluie = {}
+        for r in pluies:
+            if r["mm"] is not None:
+                self.pluie.setdefault(r["region"], {}).setdefault(r["annee"], {})[r["jour"]] = r["mm"]
+        if self.normales:
+            self.charge_le = time.time()
+        print("Références ERA5 chargées : %d normales" % len(self.normales))
+
+
+references = References()
+
+
+def traiter_parcelles(lot, _):
+    lot.persist()
+    ecrire(lot, "datapulse-parcelles")
+    fusionner(lot, "lake.gold.humidite_parcelle_15min", ["doc_id", "debut"])
+    lot.unpersist()
+
+
+def traiter_humidite_region(lot, _):
+    lot.persist()
+    ecrire(lot, "datapulse-humidite-region")
+    fusionner(lot, "lake.gold.humidite_region_15min", ["doc_id", "debut"])
+    lot.unpersist()
+
+
+def traiter_temperature(lot, _):
+    lot.persist()
+    ecrire(lot, "datapulse-temperature-1h")
+    fusionner(lot, "lake.gold.temperature_max_1h", ["doc_id", "debut"])
+    lot.unpersist()
+
+
+def traiter_croises(lot, _):
+    """Silver des prévisions puis indicateurs 7 et 8."""
+    spark = lot.sparkSession
+    lot = lot.dropDuplicates(["code_region", "collecte"]).persist()
+    lignes = sorted(lot.collect(), key=lambda r: r["collecte"])
+    if not lignes:
+        lot.unpersist()
+        return
+    fusionner(lot, "lake.silver.previsions", ["code_region", "collecte"])
+    references.actualiser(spark)
+
+    # une seule ligne par clé (la plus récente), sinon le MERGE échoue
+    ecarts, pluies = {}, {}
+    # collecte et heure_prevue sont des datetime locaux du driver (TZ=UTC dans compose)
+    for r in lignes:
+        region, heure = r["region"], r["heure_prevue"]
+        normale, n = references.normales.get((region, heure.month, heure.hour), (None, 0))
+        if normale is not None:
+            cle = "%s|%s" % (r["code_region"], heure.strftime("%Y-%m-%dT%H"))
+            ecarts[cle] = (r["code_region"], region, heure, r["collecte"], r["temperature_prevue"],
+                           round(normale, 2),
+                           calculs.ecart_temperature(r["temperature_prevue"], normale), n, cle)
+        jour = r["collecte"].date()
+        c = calculs.comparer_pluie(references.pluie.get(region, {}), jour.year,
+                                   r["pluie_passee"] or {}, jour)
+        if c:
+            cle = "%s|%s" % (r["code_region"], c["date_comparaison"].isoformat())
+            pluies[cle] = (r["code_region"], region, c["date_comparaison"], r["collecte"],
+                           c["cumul_mm"], c["moyenne_mm"], c["ecart_mm"], c["ecart_pct"],
+                           c["situation"], c["nb_annees"], c["complet"], cle)
+
+    for valeurs, table, index in (
+            (ecarts, "lake.gold.ecart_temperature", "datapulse-ecart-temperature"),
+            (pluies, "lake.gold.pluie_hivernage", "datapulse-pluie-hivernage")):
+        if valeurs:
+            df = spark.createDataFrame(list(valeurs.values()), TABLES[table][0])
+            ecrire(df, index)
+            fusionner(df, table, ["doc_id"])
+    lot.unpersist()
+
+
+def source(spark, topics):
+    return (spark.readStream.format("kafka")
+            .option("kafka.bootstrap.servers", KAFKA)
+            .option("subscribe", topics)
+            .option("startingOffsets", "earliest")
+            .option("failOnDataLoss", "false")        # rétention Kafka de 24 h
+            .option("maxOffsetsPerTrigger", 20000)
+            .load())
+
+
+def ajouter(df, nom, table):
+    """Écriture Iceberg native (exactement une fois grâce au checkpoint)."""
+    return (df.writeStream.queryName(nom).format("iceberg").outputMode("append")
+            .option("fanout-enabled", "true")
+            .option("checkpointLocation", CHECKPOINTS + nom)
+            .trigger(processingTime="1 minute").toTable(table))
+
+
+def agreger(df, nom, fonction):
+    return (df.writeStream.queryName(nom).outputMode("update").foreachBatch(fonction)
+            .option("checkpointLocation", CHECKPOINTS + nom)
+            .trigger(processingTime="30 seconds").start())
+
+
+def main():
+    spark = (SparkSession.builder.appName("datapulse_streaming")
+             .config("spark.sql.shuffle.partitions", "3").getOrCreate())
+    spark.sparkContext.setLogLevel("WARN")
+    creer_index()
+    creer_tables(spark)
+
+    brut = source(spark, "capteurs-parcelles,previsions-meteo").select(
+        "topic", "partition", "offset", F.col("key").cast("string").alias("cle"),
+        F.col("value").cast("string").alias("value"), F.col("timestamp").alias("horodatage_kafka"))
+    capteurs = T.lire_capteurs(source(spark, "capteurs-parcelles"))
+    previsions = T.lire_previsions(source(spark, "previsions-meteo"))
+
+    ajouter(brut, "bronze", "lake.bronze.kafka_brut")
+    ajouter(capteurs, "silver_capteurs", "lake.silver.capteurs")
+    agreger(T.humidite_parcelle(capteurs), "parcelles", traiter_parcelles)
+    agreger(T.humidite_region(capteurs), "humidite_region", traiter_humidite_region)
+    agreger(T.temperature_max(previsions), "temperature_1h", traiter_temperature)
+    (previsions.writeStream.queryName("croises").foreachBatch(traiter_croises)
+     .option("checkpointLocation", CHECKPOINTS + "croises")
+     .trigger(processingTime="30 seconds").start())
+
+    spark.streams.awaitAnyTermination()  # une requête en échec arrête le job ; Docker le relance
+
+
+if __name__ == "__main__":
+    main()
