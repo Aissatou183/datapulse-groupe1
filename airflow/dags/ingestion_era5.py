@@ -2,6 +2,7 @@
 
 Parametre `annees` : liste d'annees a ingerer. Vide = annee de la date d'execution.
 Relance d'une date passee : Trigger DAG avec la date voulue ; relancer la meme date ne duplique rien.
+Sans date logique (declenchement manuel sans date), la date du jour (UTC) est utilisee.
 Chargement historique : lancer le DAG avec par exemple {"annees": [1990, 1991, 1992]} jour apres jour,
 a cause du quota quotidien de l'API.
 Controles qualite (tache controler_qualite) : unicite des cles, colonnes obligatoires non nulles, fraicheur.
@@ -44,7 +45,7 @@ def ingestion_era5():
     @task(execution_timeout=timedelta(hours=6))
     def deposer_hdfs(**context):
         import telecharger
-        date = context["ds"]
+        date = context.get("ds") or pendulum.now("UTC").to_date_string()
         annees = context["params"].get("annees") or [int(date[:4])]
         for annee in annees:
             telecharger.deposer_annee(int(annee), date)
