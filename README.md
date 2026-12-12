@@ -23,18 +23,50 @@ Les mots de passe sont dans le fichier `.env`.
 ## Test du catalogue Iceberg (groupe 2)
     docker compose exec spark-master /opt/spark/bin/spark-sql -e "CREATE NAMESPACE IF NOT EXISTS bronze; CREATE TABLE IF NOT EXISTS bronze.test (id INT) USING iceberg; INSERT INTO bronze.test VALUES (1); SELECT * FROM bronze.test; DROP TABLE bronze.test;"
 
+## Chargement des données ERA5 (ingestion batch)
+Le téléchargement est automatisé par le DAG Airflow `ingestion_era5` (Open-Meteo, 46 départements).
+Les fichiers JSON bruts vont dans `/datalake/bronze/era5/date=AAAA-MM-JJ/`, puis dans la table Iceberg
+`lake.bronze.era5_horaire`.
+
+1. Démarrer HDFS et Airflow : `docker compose up -d hdfs-init airflow`
+2. Ouvrir http://localhost:8080 et activer le DAG `ingestion_era5`.
+3. Lancer un lot d'années (exemple), depuis PowerShell :
+
+       docker compose exec airflow airflow dags trigger ingestion_era5 --conf '{\"annees\":[2015,2016,2017]}' --logical-date 2026-12-10T12:00:00+00:00
+
+   (sous Linux : `--conf '{"annees":[2015,2016,2017]}'`)
+4. Le quota journalier de l'API impose environ 460 fichiers (10 années) par jour. Relancer la même
+   commande est sans danger : les fichiers déjà présents sont ignorés et la table n'a pas de doublon (MERGE).
+5. Vérifier : `docker compose exec airflow python /opt/airflow/ingestion/era5/verifier_bronze.py`
+   Résultat atteint : 8 836 416 lignes, 46 départements, du 2005-01-01 au 2026-11-30, 0 doublon, 0 nul.
+
+## Tests
+    pip install -r requirements-dev.txt
+    pytest tests/
+
+Sans Python installé :
+
+    docker run --rm -v "${PWD}:/app" -w /app python:3.12-slim sh -c "pip install -q -r requirements-dev.txt && pytest tests/ -v"
+
+Les tests s'exécutent aussi à chaque `push` (GitHub Actions, `.github/workflows/tests.yml`).
+
 ## Mémoire (limites des services permanents)
 | Service | mem_limit (Mio) |
 |---|---|
 | namenode / datanode | 768 / 640 |
 | kafka / kafdrop | 1024 / 384 |
 | spark-master / spark-worker | 896 / 2048 |
-| postgres / airflow | 256 / 1792 |
+| postgres / airflow | 256 / 2304 |
 | elasticsearch / grafana | 1536 / 256 |
-| **Total** | **9600** |
+| **Total** | **10112** |
 
 Restent à ajouter : le job de streaming et le reverse proxy. Le sujet demande moins de 11 Go,
 système compris : à mesurer avec `docker stats`.
+
+## Sources et licences
+- Open-Meteo Historical API (ERA5) : licence CC BY 4.0, attribution à Open-Meteo.
+- Contient des informations modifiées du service Copernicus sur le changement climatique (C3S) 2026.
+- Capteurs de parcelles : données simulées par le groupe.
 
 ## À faire ensuite
 Reverse proxy HTTPS, comptes en lecture seule (Grafana, Kafdrop), lancement de Spark depuis Airflow.
