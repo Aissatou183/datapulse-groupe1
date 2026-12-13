@@ -17,6 +17,11 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-dev.txt
 
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
       - name: Installer les dependances de test
         run: pip install -r requirements-dev.txt
 

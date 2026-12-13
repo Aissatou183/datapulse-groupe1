@@ -46,7 +46,7 @@ Les fichiers JSON bruts vont dans `/datalake/bronze/era5/date=AAAA-MM-JJ/`, puis
 
 Sans Python installé :
 
-    docker run --rm -v "${PWD}:/app" -w /app python:3.12-slim sh -c "pip install -q -r requirements-dev.txt && pytest tests/ -v"
+    docker run --rm -v "${PWD}:/app" -w /app python:3.12-slim-bookworm sh -c "apt-get update -qq && apt-get install -y -qq openjdk-17-jre-headless >/dev/null && pip install -q -r requirements-dev.txt && pytest tests/ -v"
 
 Les tests s'exécutent aussi à chaque `push` (GitHub Actions, `.github/workflows/tests.yml`).
 

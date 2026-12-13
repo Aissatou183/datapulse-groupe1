@@ -1,6 +1,8 @@
 """Tests de la partie temps réel : pytest tests/test_streaming.py (PySpark et Java requis pour Spark)."""
 import json
+import os
 import random
+import shutil
 import sys
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -53,6 +55,9 @@ def test_saison_terminee():
 
 @pytest.fixture(scope="module")
 def spark():
+    # Hors CI, les tests Spark sont sautes (avec la raison) si Java manque.
+    if not (os.getenv("CI") or os.getenv("JAVA_HOME") or shutil.which("java")):
+        pytest.skip("Java absent : voir le README pour lancer les tests Spark avec Docker")
     pyspark = pytest.importorskip("pyspark.sql")
     s = (pyspark.SparkSession.builder.master("local[1]")
          .config("spark.sql.session.timeZone", "UTC")
