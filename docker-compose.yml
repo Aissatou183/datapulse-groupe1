@@ -240,6 +240,7 @@ services:
       _AIRFLOW_DB_MIGRATE: ""
       _AIRFLOW_WWW_USER_CREATE: ""
       ICEBERG_DB_PASSWORD: ${ICEBERG_DB_PASSWORD:?créez le fichier .env}
+      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:?créez le fichier .env}
       HADOOP_USER_NAME: hadoop
     # trois processus dans un conteneur ; si l'un s'arrête, Docker relance le tout
     command:

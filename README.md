@@ -99,3 +99,8 @@ Indicateurs batch (1 à 3), quand les tables gold existent :
 Hypothèses de simulation : temps accéléré (`ACCELERATION=24`) et irrigation aléatoire (`IRRIGATION=1`).
 
 Tests : `pip install pytest pyspark==3.5.10` puis `pytest tests/test_streaming.py`.
+
+## Supervision du streaming (étape 7)
+Le DAG `supervision_streaming` vérifie toutes les 10 minutes que les index `datapulse-*` contiennent
+des données récentes. Un index vide, périmé ou illisible fait échouer la tâche et écrit une ligne dans
+`/opt/airflow/logs/alertes.log`. L'activer dans Airflow une fois le streaming démarré.

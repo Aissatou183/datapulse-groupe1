@@ -16,18 +16,9 @@ from datetime import timedelta
 import pendulum
 from airflow.sdk import Param, dag, task
 
+from alertes import alerter_echec
+
 sys.path.insert(0, "/opt/airflow/ingestion/era5")
-
-
-def alerter_echec(context):
-    """Appelee par Airflow quand une tache echoue (apres ses reprises)."""
-    ti = context["task_instance"]
-    message = (f"ECHEC dag={ti.dag_id} tache={ti.task_id} "
-               f"date={context.get('ds')} essai={ti.try_number} "
-               f"erreur={context.get('exception')}")
-    print(message)
-    with open("/opt/airflow/logs/alertes.log", "a", encoding="utf-8") as f:
-        f.write(f"{pendulum.now('UTC').isoformat()} {message}\n")
 
 
 @dag(
