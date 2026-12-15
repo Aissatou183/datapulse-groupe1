@@ -58,10 +58,13 @@ Les tests s'exécutent aussi à chaque `push` (GitHub Actions, `.github/workflow
 | spark-master / spark-worker | 896 / 2048 |
 | postgres / airflow | 256 / 2304 |
 | elasticsearch / grafana | 1536 / 256 |
-| **Total** | **10112** |
+| producteur / spark-streaming | 128 / 1024 |
+| **Total** | **11264** |
 
-Restent à ajouter : le job de streaming et le reverse proxy. Le sujet demande moins de 11 Go,
-système compris : à mesurer avec `docker stats`.
+Le total (11 Gio) dépasse la limite du sujet (moins de 11 Go, système compris). Il reste à arbitrer
+(par exemple arrêter kafdrop hors démonstration, ou réduire Airflow) puis à mesurer avec `docker stats`.
+Ces valeurs sont des plafonds : la consommation réelle est plus basse.
+Reste à ajouter : le reverse proxy.
 
 ## Sources et licences
 - Open-Meteo Historical API (ERA5) : licence CC BY 4.0, attribution à Open-Meteo.
@@ -97,6 +100,21 @@ Indicateurs batch (1 à 3), quand les tables gold existent :
     docker compose exec spark-streaming /opt/start.sh org.apache.spark.deploy.SparkSubmit --conf spark.cores.max=1 /opt/serving/publier_gold.py <table> <index> <colonnes clés>
 
 Hypothèses de simulation : temps accéléré (`ACCELERATION=24`) et irrigation aléatoire (`IRRIGATION=1`).
+
+Documentation des index Elasticsearch : `serving/README.md`.
+
+### Mesurer la fraîcheur (objectif : vue rafraîchie en 60 s ou moins)
+Le job écrit des lignes `MESURE` dans ses logs. Laisser tourner 10 min après le démarrage (le
+rattrapage initial est lent), puis :
+
+    docker compose logs --since 5m spark-streaming | Select-String "MESURE requete=(parcelles|humidite_region|temperature_1h) lot="
+
+- `duree_s` : durée totale d'un lot (marqué `DEPASSE` au-delà de 30 s, le déclenchement étant toutes les 30 s).
+- Lignes `etape=elasticsearch` : temps pour que le lot soit visible dans Grafana.
+- Lignes `etape=gold_iceberg` : écriture Iceberg, fusionnée toutes les 5 min (`PERIODE_GOLD`, en secondes).
+
+Délai de la vue = attente du déclenchement (30 s au plus) + `duree_s` + rafraîchissement du panneau Grafana
+(à régler à 10 s).
 
 Tests : `pip install pytest pyspark==3.5.10` puis `pytest tests/test_streaming.py`.
 

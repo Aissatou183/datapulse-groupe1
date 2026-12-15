@@ -4,10 +4,13 @@ Kafka -> Iceberg bronze (brut), silver (valide), gold (agrégats) et Elasticsear
 Une seule application Spark héberge toutes les requêtes (spark.cores.max = 1).
 """
 import csv
+import os
 import sys
 import time
+from contextlib import contextmanager
 
 from pyspark.sql import SparkSession, functions as F
+from pyspark.sql.streaming import StreamingQueryListener
 
 sys.path.insert(0, "/opt/serving")
 
@@ -20,6 +23,9 @@ KAFKA = "kafka:19092"
 CHECKPOINTS = "hdfs://namenode:8020/checkpoints/streaming/"
 CSV_DEPARTEMENTS = "/opt/ref/departements.csv"
 ERA5 = "lake.bronze.era5_horaire"
+# Elasticsearch (vue du tableau de bord) est écrit à chaque lot ; le gold Iceberg, moins urgent,
+# n'est fusionné qu'à cette période (secondes) pour ne pas retarder la vue.
+PERIODE_GOLD = int(os.getenv("PERIODE_GOLD", "300"))
 
 _FEN = "debut TIMESTAMP, fin TIMESTAMP"
 _REG = "code_region STRING, region STRING"
@@ -64,6 +70,60 @@ def fusionner(df, table, cles):
         "WHEN NOT MATCHED THEN INSERT *" % (table, vue, condition))
 
 
+@contextmanager
+def mesure(requete, etape):
+    """Écrit dans les logs la durée d'une étape (lignes MESURE, voir README)."""
+    debut = time.time()
+    yield
+    print("MESURE requete=%s etape=%s duree_s=%.1f" % (requete, etape, time.time() - debut), flush=True)
+
+
+class Ecoute(StreamingQueryListener):
+    """Une ligne MESURE par lot : durée totale, à comparer au délai de 60 s du sujet."""
+
+    def onQueryStarted(self, event):
+        pass
+
+    def onQueryProgress(self, event):
+        p = event.progress
+        duree = (p.durationMs or {}).get("triggerExecution", 0) / 1000.0
+        print("MESURE requete=%s lot=%d lignes=%d duree_s=%.1f%s"
+              % (p.name, p.batchId, p.numInputRows, duree, " DEPASSE" if duree > 30 else ""), flush=True)
+
+    def onQueryIdle(self, event):
+        pass
+
+    def onQueryTerminated(self, event):
+        pass
+
+
+class TamponGold:
+    """Garde la dernière valeur de chaque fenêtre et la fusionne dans Iceberg à période fixe.
+
+    La dernière mise à jour d'une fenêtre contient déjà le cumul complet : sauter les mises à jour
+    intermédiaires ne perd rien. Limite : en cas d'arrêt brutal, les lignes du tampon (au plus
+    PERIODE_GOLD secondes) ne sont pas dans Iceberg, mais elles sont déjà dans Elasticsearch.
+    """
+
+    def __init__(self, table, periode=None):
+        self.table = table
+        self.periode = PERIODE_GOLD if periode is None else periode
+        self.lignes, self.dernier = {}, time.time()
+
+    def ajouter(self, lot):
+        for r in lot.collect():  # quelques centaines de lignes par lot
+            self.lignes[r["doc_id"]] = r
+        if time.time() - self.dernier >= self.periode:
+            self.vider(lot.sparkSession)
+
+    def vider(self, spark):
+        if self.lignes:
+            df = spark.createDataFrame(list(self.lignes.values()), TABLES[self.table][0])
+            fusionner(df, self.table, ["doc_id", "debut"])
+            self.lignes = {}
+        self.dernier = time.time()
+
+
 class References:
     """Normales ERA5 gardées en mémoire du driver, recalculées une fois par jour."""
 
@@ -106,25 +166,30 @@ class References:
 references = References()
 
 
-def traiter_parcelles(lot, _):
+tampons = {"lake.gold.humidite_parcelle_15min": TamponGold("lake.gold.humidite_parcelle_15min"),
+           "lake.gold.humidite_region_15min": TamponGold("lake.gold.humidite_region_15min"),
+           "lake.gold.temperature_max_1h": TamponGold("lake.gold.temperature_max_1h")}
+
+
+def _traiter(lot, requete, index, table):
     lot.persist()
-    ecrire(lot, "datapulse-parcelles")
-    fusionner(lot, "lake.gold.humidite_parcelle_15min", ["doc_id", "debut"])
+    with mesure(requete, "elasticsearch"):   # d'abord Elasticsearch : c'est ce que lit Grafana
+        ecrire(lot, index)
+    with mesure(requete, "gold_iceberg"):
+        tampons[table].ajouter(lot)
     lot.unpersist()
+
+
+def traiter_parcelles(lot, _):
+    _traiter(lot, "parcelles", "datapulse-parcelles", "lake.gold.humidite_parcelle_15min")
 
 
 def traiter_humidite_region(lot, _):
-    lot.persist()
-    ecrire(lot, "datapulse-humidite-region")
-    fusionner(lot, "lake.gold.humidite_region_15min", ["doc_id", "debut"])
-    lot.unpersist()
+    _traiter(lot, "humidite_region", "datapulse-humidite-region", "lake.gold.humidite_region_15min")
 
 
 def traiter_temperature(lot, _):
-    lot.persist()
-    ecrire(lot, "datapulse-temperature-1h")
-    fusionner(lot, "lake.gold.temperature_max_1h", ["doc_id", "debut"])
-    lot.unpersist()
+    _traiter(lot, "temperature_1h", "datapulse-temperature-1h", "lake.gold.temperature_max_1h")
 
 
 def traiter_croises(lot, _):
@@ -183,7 +248,7 @@ def ajouter(df, nom, table):
     return (df.writeStream.queryName(nom).format("iceberg").outputMode("append")
             .option("fanout-enabled", "true")
             .option("checkpointLocation", CHECKPOINTS + nom)
-            .trigger(processingTime="1 minute").toTable(table))
+            .trigger(processingTime="2 minutes").toTable(table))
 
 
 def agreger(df, nom, fonction):
@@ -196,6 +261,7 @@ def main():
     spark = (SparkSession.builder.appName("datapulse_streaming")
              .config("spark.sql.shuffle.partitions", "3").getOrCreate())
     spark.sparkContext.setLogLevel("WARN")
+    spark.streams.addListener(Ecoute())
     creer_index()
     creer_tables(spark)
 
