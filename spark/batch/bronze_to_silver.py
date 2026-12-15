@@ -1,5 +1,9 @@
 """Job bronze -> silver : typage, contrôles qualité, quarantaine."""
-from pyspark.sql import DataFrame, functions as F
+import argparse
+import sys
+from datetime import datetime
+
+from pyspark.sql import DataFrame, SparkSession, Window, functions as F
 
 
 def cast_types(df: DataFrame) -> DataFrame:
@@ -44,5 +48,104 @@ def ajouter_motif_rejet(df: DataFrame) -> DataFrame:
 
 
 def dedoublonner(df: DataFrame) -> DataFrame:
-    """Garde une seule ligne par couple (departement, heure_iso)."""
-    return df.dropDuplicates(["departement", "heure_iso"])
+    """Garde, pour chaque (departement, heure_iso), la ligne ingérée le plus récemment."""
+    fenetre = (Window.partitionBy("departement", "heure_iso")
+               .orderBy(F.col("date_ingestion").desc()))
+    return (df.withColumn("rang", F.row_number().over(fenetre))
+              .filter(F.col("rang") == 1)
+              .drop("rang"))
+
+
+def separer_valides_rejetes(df: DataFrame):
+    """Sépare un DataFrame portant motif_rejet en (valides, rejetes).
+
+    - valides : motif_rejet null ; la colonne motif_rejet est retirée (elle va dans silver)
+    - rejetes : motif_rejet renseigné ; on ajoute la date du rejet (elle va en quarantaine)
+    """
+    valides = df.filter(F.col("motif_rejet").isNull()).drop("motif_rejet")
+    rejetes = (df.filter(F.col("motif_rejet").isNotNull())
+                 .withColumn("date_rejet", F.current_date()))
+    return valides, rejetes
+
+
+def creer_tables(spark) -> None:
+    """Crée, si elles n'existent pas, le namespace silver, la table silver et la quarantaine."""
+    spark.sql("CREATE NAMESPACE IF NOT EXISTS lake.silver")
+    spark.sql("""
+        CREATE TABLE IF NOT EXISTS lake.silver.era5_horaire (
+            departement STRING, latitude DOUBLE, longitude DOUBLE,
+            heure TIMESTAMP,
+            temperature_2m DOUBLE, relative_humidity_2m DOUBLE, precipitation DOUBLE,
+            soil_moisture_0_to_7cm DOUBLE, et0_fao_evapotranspiration DOUBLE,
+            fichier_source STRING, date_ingestion DATE, annee INT)
+        USING iceberg
+        PARTITIONED BY (annee)""")
+    spark.sql("""
+        CREATE TABLE IF NOT EXISTS lake.silver.quarantaine (
+            departement STRING, latitude DOUBLE, longitude DOUBLE,
+            heure_iso STRING,
+            temperature_2m DOUBLE, relative_humidity_2m DOUBLE, precipitation DOUBLE,
+            soil_moisture_0_to_7cm DOUBLE, et0_fao_evapotranspiration DOUBLE,
+            fichier_source STRING, date_ingestion DATE, annee INT,
+            motif_rejet STRING, date_rejet DATE)
+        USING iceberg
+        PARTITIONED BY (annee)""")
+
+
+
+COLONNES_SILVER = ["departement", "latitude", "longitude", "heure",
+                   "temperature_2m", "relative_humidity_2m", "precipitation",
+                   "soil_moisture_0_to_7cm", "et0_fao_evapotranspiration",
+                   "fichier_source", "date_ingestion", "annee"]
+COLONNES_QUARANTAINE = ["departement", "latitude", "longitude", "heure_iso",
+                        "temperature_2m", "relative_humidity_2m", "precipitation",
+                        "soil_moisture_0_to_7cm", "et0_fao_evapotranspiration",
+                        "fichier_source", "date_ingestion", "annee",
+                        "motif_rejet", "date_rejet"]
+
+
+def traiter(spark, date_execution: str) -> None:
+    """Traite les lignes de bronze ingérées à cette date. Relançable sans doublon."""
+    datetime.strptime(date_execution, "%Y-%m-%d")  # lève une erreur si le format est faux
+    creer_tables(spark)
+
+    bronze = (spark.table("lake.bronze.era5_horaire")
+              .filter(F.col("date_ingestion") == date_execution))
+    brut = ajouter_motif_rejet(corriger_humidite_sol(cast_types(bronze)))
+    valides, rejetes = separer_valides_rejetes(brut)
+    valides = dedoublonner(valides).select(*COLONNES_SILVER)
+    rejetes = rejetes.select(*COLONNES_QUARANTAINE)
+
+    # Silver : MERGE (met à jour ou insère), donc relancer ne duplique rien
+    valides.createOrReplaceTempView("valides_du_jour")
+    spark.sql("""
+        MERGE INTO lake.silver.era5_horaire t
+        USING valides_du_jour s
+        ON t.departement = s.departement AND t.heure = s.heure AND t.annee = s.annee
+        WHEN MATCHED THEN UPDATE SET *
+        WHEN NOT MATCHED THEN INSERT *""")
+
+    # Quarantaine : on efface les rejets de cette date, puis on les réécrit
+    spark.sql(f"DELETE FROM lake.silver.quarantaine WHERE date_ingestion = DATE '{date_execution}'")
+    rejetes.writeTo("lake.silver.quarantaine").append()
+
+    n_silver = spark.table("lake.silver.era5_horaire").count()
+    n_rejets = spark.table("lake.silver.quarantaine").count()
+    print(f"silver.era5_horaire : {n_silver} lignes ; quarantaine : {n_rejets} lignes")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Job bronze -> silver")
+    parser.add_argument("date", help="date d'ingestion à traiter, AAAA-MM-JJ")
+    args = parser.parse_args()
+    try:
+        spark = (SparkSession.builder.appName("bronze_to_silver")
+                 .config("spark.sql.session.timeZone", "UTC")
+                 .config("spark.sql.extensions",
+                         "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions")
+                 .getOrCreate())
+        traiter(spark, args.date)
+        spark.stop()
+    except Exception as erreur:
+        print(f"ERREUR bronze_to_silver ({args.date}) : {erreur}", file=sys.stderr)
+        sys.exit(1)  # Airflow voit la tâche en échec
