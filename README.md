@@ -38,7 +38,7 @@ Les fichiers JSON bruts vont dans `/datalake/bronze/era5/date=AAAA-MM-JJ/`, puis
 4. Le quota journalier de l'API impose environ 460 fichiers (10 années) par jour. Relancer la même
    commande est sans danger : les fichiers déjà présents sont ignorés et la table n'a pas de doublon (MERGE).
 5. Vérifier : `docker compose exec airflow python /opt/airflow/ingestion/era5/verifier_bronze.py`
-   Résultat atteint : 8 836 416 lignes, 46 départements, du 2005-01-01 au 2026-11-30, 0 doublon, 0 nul.
+   Résultat atteint : 14 885 232 lignes, 46 départements, du 1990-01-01 au 2026-11-30, 0 doublon, 0 nul.
 
 ## Tests
     pip install -r requirements-dev.txt
