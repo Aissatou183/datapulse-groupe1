@@ -10,7 +10,8 @@ from pathlib import Path
 import pytest
 
 racine = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(racine / "spark" / "streaming"), str(racine / "ingestion" / "producteur")]
+sys.path[:0] = [str(racine / "spark" / "streaming"), str(racine / "ingestion" / "producteur"),
+                str(racine / "serving")]
 
 import calculs
 import previsions
@@ -91,3 +92,23 @@ def test_temperature_max(spark):
             dict(base, collecte="2026-12-11T10:15:00Z", temperature_prevue=33.5)]
     r = T.temperature_max(T.lire_previsions(_kafka(spark, msgs))).collect()
     assert len(r) == 1 and r[0]["temperature_max"] == 33.5
+
+
+def test_tampon_gold(spark, monkeypatch):
+    streaming = pytest.importorskip("streaming")
+    fusions = []
+    monkeypatch.setattr(streaming, "fusionner", lambda df, table, cles: fusions.append(df.collect()))
+    table = "lake.gold.humidite_region_15min"
+    tampon = streaming.TamponGold(table, periode=3600)
+
+    lot = lambda n: spark.createDataFrame(
+        [(datetime(2026, 12, 11, 10), datetime(2026, 12, 11, 10, 15), "TH", "Thiès", 0.1, n,
+          "TH|2026-12-11T10:00")],
+        "debut TIMESTAMP, fin TIMESTAMP, code_region STRING, region STRING, "
+        "humidite_moyenne DOUBLE, nb_mesures BIGINT, doc_id STRING")
+    tampon.ajouter(lot(1))
+    tampon.ajouter(lot(5))
+    assert fusions == []                       # période pas écoulée : rien n'est écrit
+    tampon.periode = 0
+    tampon.ajouter(lot(9))
+    assert len(fusions) == 1 and len(fusions[0]) == 1 and fusions[0][0]["nb_mesures"] == 9

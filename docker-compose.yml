@@ -135,6 +135,7 @@ services:
     command: /opt/start.sh org.apache.spark.deploy.SparkSubmit --conf spark.driver.host=spark-streaming /opt/app/streaming.py
     environment:
       TZ: UTC
+      PERIODE_GOLD: 300
       HADOOP_USER_NAME: hadoop
       ICEBERG_DB_PASSWORD: ${ICEBERG_DB_PASSWORD:?créez le fichier .env}
       ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:?créez le fichier .env}
