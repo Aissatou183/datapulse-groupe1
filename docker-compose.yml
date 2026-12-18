@@ -255,6 +255,8 @@ services:
     volumes:
       - ./airflow/dags:/opt/airflow/dags
       - ./ingestion:/opt/airflow/ingestion:ro
+      - ./spark/batch:/opt/airflow/spark_batch:ro
+      - ./ingestion/era5/departements.csv:/opt/ref/departements.csv:ro
       - airflow-logs:/opt/airflow/logs
     ports: ["127.0.0.1:8080:8080"]
     mem_limit: 2304m

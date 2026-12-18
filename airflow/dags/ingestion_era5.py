@@ -1,14 +1,18 @@
-"""DAG d'ingestion batch ERA5 (etape 1) : API Open-Meteo -> HDFS (bronze) -> table Iceberg bronze -> controles qualite.
+"""DAG batch ERA5 (etapes 1, 4 et 7) : API Open-Meteo -> HDFS (bronze) -> table Iceberg bronze
+-> controles qualite -> bronze_to_silver -> silver_to_gold.
 
 Parametre `annees` : liste d'annees a ingerer. Vide = annee de la date d'execution.
-Relance d'une date passee : Trigger DAG avec la date voulue ; relancer la meme date ne duplique rien.
+Relance d'une date passee : Trigger DAG avec la date voulue ; relancer la meme date ne duplique rien
+(ingestion idempotente, MERGE dans silver et dans gold).
 Sans date logique (declenchement manuel sans date), la date du jour (UTC) est utilisee.
 Chargement historique : lancer le DAG avec par exemple {"annees": [1990, 1991, 1992]} jour apres jour,
 a cause du quota quotidien de l'API.
 Controles qualite (tache controler_qualite) : unicite des cles, colonnes obligatoires non nulles, fraicheur.
+Les jobs Spark ne demarrent que si les controles passent.
 Alerte : en cas d'echec definitif d'une tache, une ligne est ecrite dans les logs de la tache
 et dans /opt/airflow/logs/alertes.log.
 """
+import os
 import subprocess
 import sys
 from datetime import timedelta
@@ -20,6 +24,41 @@ from alertes import alerter_echec
 
 sys.path.insert(0, "/opt/airflow/ingestion/era5")
 
+# Scripts Spark montes dans le conteneur airflow (voir docker-compose.yml)
+SPARK_BATCH = "/opt/airflow/spark_batch"
+
+
+JARS = "/opt/jars/iceberg-spark-runtime-3.5_2.12-1.10.2.jar,/opt/jars/postgresql-42.7.8.jar"
+
+
+def lancer_script(chemin, date):
+    """Lance un script Python avec la date en argument ; une erreur fait echouer la tache."""
+    subprocess.run([sys.executable, chemin, date], check=True)
+
+
+def lancer_spark(chemin, date):
+    """Lance un job PySpark (bronze_to_silver, silver_to_gold) en local dans le conteneur Airflow.
+
+    Ces scripts ne configurent pas le catalogue Iceberg `lake` (ils comptent sur spark-defaults.conf
+    des conteneurs Spark). On le fournit ici par PYSPARK_SUBMIT_ARGS, avec les memes reglages que
+    charger_bronze.py, sans modifier les scripts : ils restent utilisables dans les conteneurs Spark.
+    """
+    options = [
+        "--master local[1]",
+        "--driver-memory 512m",
+        f"--jars {JARS}",
+        "--conf spark.sql.shuffle.partitions=4",
+        "--conf spark.sql.catalog.lake=org.apache.iceberg.spark.SparkCatalog",
+        "--conf spark.sql.catalog.lake.type=jdbc",
+        "--conf spark.sql.catalog.lake.uri=jdbc:postgresql://postgres:5432/iceberg",
+        "--conf spark.sql.catalog.lake.jdbc.user=iceberg",
+        f"--conf spark.sql.catalog.lake.jdbc.password={os.environ['ICEBERG_DB_PASSWORD']}",
+        "--conf spark.sql.catalog.lake.warehouse=hdfs://namenode:8020/datalake/warehouse",
+        "pyspark-shell",
+    ]
+    env = {**os.environ, "PYSPARK_SUBMIT_ARGS": " ".join(options)}
+    subprocess.run([sys.executable, chemin, date], check=True, env=env)
+
 
 @dag(
     dag_id="ingestion_era5",
@@ -30,7 +69,7 @@ sys.path.insert(0, "/opt/airflow/ingestion/era5")
     params={"annees": Param([], type="array", description="Annees a ingerer (vide = annee courante)")},
     default_args={"retries": 3, "retry_delay": timedelta(minutes=30),
                   "on_failure_callback": alerter_echec},
-    tags=["era5", "bronze"],
+    tags=["era5", "bronze", "silver", "gold"],
 )
 def ingestion_era5():
     @task(execution_timeout=timedelta(hours=6))
@@ -44,14 +83,27 @@ def ingestion_era5():
 
     @task(execution_timeout=timedelta(hours=1), retries=2, retry_delay=timedelta(minutes=5))
     def charger_iceberg(date):
-        subprocess.run([sys.executable, "/opt/airflow/ingestion/era5/charger_bronze.py", date], check=True)
+        lancer_script("/opt/airflow/ingestion/era5/charger_bronze.py", date)
         return date
 
     @task(execution_timeout=timedelta(minutes=30), retries=1, retry_delay=timedelta(minutes=2))
     def controler_qualite(date):
-        subprocess.run([sys.executable, "/opt/airflow/ingestion/era5/controles_qualite.py", date], check=True)
+        lancer_script("/opt/airflow/ingestion/era5/controles_qualite.py", date)
+        return date
 
-    controler_qualite(charger_iceberg(deposer_hdfs()))
+    @task(execution_timeout=timedelta(hours=1), retries=2, retry_delay=timedelta(minutes=5))
+    def bronze_to_silver(date):
+        lancer_spark(f"{SPARK_BATCH}/bronze_to_silver.py", date)
+        return date
+
+    @task(execution_timeout=timedelta(hours=1), retries=2, retry_delay=timedelta(minutes=5))
+    def silver_to_gold(date):
+        lancer_spark(f"{SPARK_BATCH}/silver_to_gold.py", date)
+        return date
+
+    # Enchainement : depot -> bronze -> controles -> silver -> gold
+    # (la tache publier_gold, vers Elasticsearch, s'ajoutera apres silver_to_gold)
+    silver_to_gold(bronze_to_silver(controler_qualite(charger_iceberg(deposer_hdfs()))))
 
 
 ingestion_era5()
