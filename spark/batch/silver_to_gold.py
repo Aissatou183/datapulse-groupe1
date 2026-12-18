@@ -1,14 +1,12 @@
-"""Job silver -> gold : schéma en étoile (faits + dimensions)."""
-"""Job silver -> gold : schéma en étoile (faits + dimensions)."""
+"""Job silver -> gold : schéma en étoile (faits + dimensions) et quarantaine des faits rejetés."""
 import argparse
 import sys
 from datetime import datetime
 
 from pyspark.sql import DataFrame, SparkSession, Window, functions as F
 
-
-
-
+REFERENTIEL = "/opt/ref/departements.csv"
+MOTIF_DEPARTEMENT_INCONNU = "departement_inconnu"
 
 
 def build_dim_temps(df: DataFrame) -> DataFrame:
@@ -29,9 +27,6 @@ def build_dim_temps(df: DataFrame) -> DataFrame:
                            .otherwise("saison_seche")))
 
 
-REFERENTIEL = "/opt/ref/departements.csv"
-
-
 def lire_referentiel(spark) -> DataFrame:
     """Lit departements.csv (région, département, coordonnées)."""
     return (spark.read.option("header", True).csv(REFERENTIEL)
@@ -41,7 +36,11 @@ def lire_referentiel(spark) -> DataFrame:
 
 
 def build_dim_region(ref: DataFrame) -> DataFrame:
-    """Une ligne par région, avec une clé numérique stable (ordre alphabétique)."""
+    """Une ligne par région, avec une clé numérique (ordre alphabétique des noms).
+
+    Limite : la clé vient d'un row_number() ; si une région est ajoutée, les identifiants se
+    décalent. Avec 14 régions et 46 départements fixes, c'est sans effet (voir le bilan critique).
+    """
     fenetre = Window.orderBy("nom_region")
     return (ref.select(F.col("region").alias("nom_region")).distinct()
                .withColumn("id_region", F.row_number().over(fenetre))
@@ -65,7 +64,8 @@ def build_fait_meteo(silver: DataFrame, dim_departement: DataFrame) -> DataFrame
 
     - id_departement : clé vers dim_departement (jointure sur le nom)
     - heure          : clé vers dim_temps
-    Une ligne dont le département est inconnu de la dimension est écartée par la jointure.
+    Une ligne dont le département est inconnu de la dimension n'entre pas dans les faits :
+    build_rejets_gold la place en quarantaine.
     """
     deps = dim_departement.select("id_departement", "nom_departement")
     return (silver.join(deps, silver["departement"] == deps["nom_departement"], "inner")
@@ -74,9 +74,20 @@ def build_fait_meteo(silver: DataFrame, dim_departement: DataFrame) -> DataFrame
                           "soil_moisture_0_to_7cm", "et0_fao_evapotranspiration"))
 
 
+def build_rejets_gold(silver: DataFrame, dim_departement: DataFrame) -> DataFrame:
+    """Lignes de silver absentes des faits (département inconnu), avec le motif du rejet.
+
+    Anti-jointure : faits + rejets = silver, aucune ligne ne disparaît sans trace.
+    """
+    deps = dim_departement.select("nom_departement")
+    return (silver.join(deps, silver["departement"] == deps["nom_departement"], "left_anti")
+                  .select("departement", "heure", "annee", "date_ingestion",
+                          F.lit(MOTIF_DEPARTEMENT_INCONNU).alias("motif_rejet"),
+                          F.current_date().alias("date_rejet")))
+
 
 def creer_tables(spark) -> None:
-    """Crée, si besoin, le namespace gold et les deux tables alimentées par MERGE."""
+    """Crée, si besoin, le namespace gold, les tables alimentées par MERGE et la quarantaine."""
     spark.sql("CREATE NAMESPACE IF NOT EXISTS lake.gold")
     spark.sql("""
         CREATE TABLE IF NOT EXISTS lake.gold.dim_temps (
@@ -88,6 +99,12 @@ def creer_tables(spark) -> None:
             id_departement INT, heure TIMESTAMP, annee INT,
             temperature_2m DOUBLE, relative_humidity_2m DOUBLE, precipitation DOUBLE,
             soil_moisture_0_to_7cm DOUBLE, et0_fao_evapotranspiration DOUBLE)
+        USING iceberg
+        PARTITIONED BY (annee)""")
+    spark.sql("""
+        CREATE TABLE IF NOT EXISTS lake.gold.quarantaine (
+            departement STRING, heure TIMESTAMP, annee INT, date_ingestion DATE,
+            motif_rejet STRING, date_rejet DATE)
         USING iceberg
         PARTITIONED BY (annee)""")
 
@@ -123,8 +140,15 @@ def traiter(spark, date_execution: str) -> None:
         WHEN MATCHED THEN UPDATE SET *
         WHEN NOT MATCHED THEN INSERT *""")
 
-    for table in ["dim_region", "dim_departement", "dim_temps", "fait_meteo_horaire"]:
-        print(f"gold.{table} : {spark.table('lake.gold.' + table).count()} lignes")
+    # Quarantaine : on efface les rejets de cette date, puis on les réécrit (relançable)
+    spark.sql(f"DELETE FROM lake.gold.quarantaine WHERE date_ingestion = DATE '{date_execution}'")
+    build_rejets_gold(silver, dim_dep).writeTo("lake.gold.quarantaine").append()
+
+    n_faits = spark.table("lake.gold.fait_meteo_horaire").count()
+    n_rejets = (spark.table("lake.gold.quarantaine")
+                .filter(F.col("date_ingestion") == date_execution).count())
+    print(f"gold.fait_meteo_horaire : {n_faits} lignes ; "
+          f"gold.quarantaine ({date_execution}) : {n_rejets} lignes")
 
 
 if __name__ == "__main__":

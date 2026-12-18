@@ -3,7 +3,7 @@
 Le MERGE (relance sans doublon) a besoin d'un catalogue Iceberg : il se vérifie en lançant
 le job deux fois sur la même date et en comparant les comptes (voir sql/demo_iceberg.sql).
 """
-from datetime import datetime
+from datetime import date, datetime
 
 import pytest
 from pyspark.sql import SparkSession
@@ -12,7 +12,8 @@ import silver_to_gold as g
 
 SCHEMA_SILVER = ("departement STRING, heure TIMESTAMP, annee INT, temperature_2m DOUBLE, "
                  "relative_humidity_2m DOUBLE, precipitation DOUBLE, "
-                 "soil_moisture_0_to_7cm DOUBLE, et0_fao_evapotranspiration DOUBLE")
+                 "soil_moisture_0_to_7cm DOUBLE, et0_fao_evapotranspiration DOUBLE, "
+                 "date_ingestion DATE")
 SCHEMA_REF = "region STRING, departement STRING, latitude DOUBLE, longitude DOUBLE"
 
 REFERENTIEL = [
@@ -32,7 +33,8 @@ def spark():
 
 
 def ligne(departement, heure, temperature=30.0):
-    return (departement, heure, heure.year, temperature, 50.0, 0.0, 0.1, 0.2)
+    return (departement, heure, heure.year, temperature, 50.0, 0.0, 0.1, 0.2,
+            date(2026, 12, 17))
 
 
 def silver(spark, lignes):
@@ -119,3 +121,31 @@ def test_fait_garde_les_mesures(spark):
                                _dim_departement(spark))
     r = faits.collect()[0]
     assert r["temperature_2m"] == 37.5 and r["annee"] == 2025
+
+
+# --- quarantaine gold --------------------------------------------------------------------------
+
+def test_rejets_departement_inconnu_avec_motif(spark):
+    h = datetime(2025, 7, 1, 10)
+    df = silver(spark, [ligne("Dakar", h), ligne("Inconnu", h)])
+    rejets = g.build_rejets_gold(df, _dim_departement(spark)).collect()
+    assert len(rejets) == 1
+    assert rejets[0]["departement"] == "Inconnu"
+    assert rejets[0]["motif_rejet"] == "departement_inconnu"
+    assert rejets[0]["date_ingestion"] == date(2026, 12, 17)
+    assert rejets[0]["date_rejet"] is not None
+
+
+def test_faits_plus_rejets_egalent_silver(spark):
+    """Aucune ligne de silver ne disparaît sans trace."""
+    h = datetime(2025, 7, 1, 10)
+    df = silver(spark, [ligne("Dakar", h), ligne("Pikine", h),
+                        ligne("Inconnu", h), ligne("Autre", h)])
+    dim = _dim_departement(spark)
+    assert g.build_fait_meteo(df, dim).count() + g.build_rejets_gold(df, dim).count() == df.count()
+
+
+def test_aucun_rejet_si_tous_les_departements_sont_connus(spark):
+    h = datetime(2025, 7, 1, 10)
+    df = silver(spark, [ligne("Dakar", h), ligne("Thiès", h)])
+    assert g.build_rejets_gold(df, _dim_departement(spark)).count() == 0
