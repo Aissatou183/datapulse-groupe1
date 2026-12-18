@@ -31,15 +31,21 @@ GROUP BY r.nom_region, t.annee
 ORDER BY r.nom_region, t.annee;
 
 -- Q3 (indicateur 3) : jours de forte chaleur par région et par décennie.
--- Un jour est de forte chaleur si la température maximale de la région atteint 40 °C
--- (seuil choisi par le groupe).
-WITH jour AS (
-  SELECT r.nom_region, t.date AS jour_date, MAX(f.temperature_2m) AS tmax
+-- Cohérent avec la règle d'en-tête : on calcule d'abord la température horaire de la région
+-- (moyenne de ses départements), puis son maximum du jour. Un jour est de forte chaleur
+-- si ce maximum régional atteint 40 °C (seuil choisi par le groupe). Un seul département très
+-- chaud ne suffit donc plus à classer toute la région.
+WITH horaire AS (
+  SELECT r.nom_region, t.date AS jour_date, t.heure, AVG(f.temperature_2m) AS t_region
   FROM lake.gold.fait_meteo_horaire f
   JOIN lake.gold.dim_departement d ON f.id_departement = d.id_departement
   JOIN lake.gold.dim_region r ON d.id_region = r.id_region
   JOIN lake.gold.dim_temps t ON f.heure = t.heure
-  GROUP BY r.nom_region, t.date)
+  GROUP BY r.nom_region, t.date, t.heure),
+jour AS (
+  SELECT nom_region, jour_date, MAX(t_region) AS tmax
+  FROM horaire
+  GROUP BY nom_region, jour_date)
 SELECT nom_region,
        FLOOR(YEAR(jour_date) / 10) * 10 AS decennie,
        SUM(CASE WHEN tmax >= 40 THEN 1 ELSE 0 END) AS jours_forte_chaleur,
@@ -62,8 +68,12 @@ SELECT annee, nom_region, ROUND(temp_moy, 2) AS temp_moy,
 FROM annuel
 ORDER BY annee, rang;
 
--- Q5 : part des heures où l'humidité du sol passe sous le seuil de stress hydrique
--- (0,11 m3/m3, calculé selon FAO-56 dans la fiche de cadrage), par région et par mois.
+-- Q5 : part des heures où l'humidité du sol passe sous 0,11 m3/m3, par région et par mois.
+-- Attention : ce seuil vient de la fiche de cadrage (FAO-56, sol limoneux sableux cultivé en
+-- arachide) et sert aux capteurs de parcelles du temps réel. L'humidité ERA5
+-- (soil_moisture_0_to_7cm) est une moyenne de la couche 0-7 cm sur une maille d'environ 9 km :
+-- ce n'est pas la même mesure. Le résultat est donc indicatif et ne se compare pas
+-- directement aux alertes du temps réel.
 SELECT r.nom_region, t.mois,
        COUNT(*) AS heures,
        SUM(CASE WHEN f.soil_moisture_0_to_7cm < 0.11 THEN 1 ELSE 0 END) AS heures_sous_seuil,
