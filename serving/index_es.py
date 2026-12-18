@@ -15,6 +15,8 @@ _I = {"type": "integer"}
 _B = {"type": "boolean"}
 _REGION = {"doc_id": _K, "code_region": _K, "region": _K}
 _FENETRE = {"debut": _D, "fin": _D, "nb_mesures": _I}
+# Indicateurs batch : un document par région et par période, publiés depuis les tables gold
+_BATCH = {"doc_id": _K, "region": _K}
 
 INDEX = {
     "datapulse-parcelles": dict(_REGION, id_parcelle=_K, humidite_moyenne=_N,
@@ -26,6 +28,18 @@ INDEX = {
     "datapulse-pluie-hivernage": dict(_REGION, date_comparaison=_D, collecte=_D, cumul_mm=_N,
                                       moyenne_mm=_N, ecart_mm=_N, ecart_pct=_N, situation=_K,
                                       nb_annees=_I, complet=_B),
+    # Indicateur 1 : température moyenne par région et par mois, avec la normale historique
+    "datapulse-batch-temperature-mensuelle": dict(_BATCH, annee=_I, mois=_I, periode=_D,
+                                                  temp_moy=_N, normale=_N, ecart=_N,
+                                                  nb_annees=_I),
+    # Indicateur 2 : cumul de pluie de l'hivernage par région et par année
+    "datapulse-batch-pluie-hivernage": dict(_BATCH, annee=_I, debut=_D, cumul_mm=_N,
+                                            moyenne_mm=_N, ecart_mm=_N, ecart_pct=_N,
+                                            nb_annees=_I),
+    # Indicateur 3 : jours de forte chaleur par région et par décennie
+    "datapulse-batch-forte-chaleur": dict(_BATCH, decennie=_I, debut=_D,
+                                          jours_forte_chaleur=_I, jours_observes=_I,
+                                          jours_par_an=_N),
 }
 
 
