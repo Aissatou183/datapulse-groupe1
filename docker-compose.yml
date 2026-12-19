@@ -284,7 +284,7 @@ services:
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?créez le fichier .env}
       GF_USERS_ALLOW_SIGN_UP: "false"
-      GF_SERVER_ROOT_URL: https://dashboard.${DOMAINE:?créez le fichier .env}
+      GF_SERVER_ROOT_URL: https://dashboard.${DOMAINE:-localhost}
       GF_AUTH_ANONYMOUS_ENABLED: "false"
       ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:?créez le fichier .env}
     volumes:
@@ -298,9 +298,11 @@ services:
   caddy:
     <<: *base
     image: caddy:2
+    profiles: ["public"]
+    command: sh -c 'CADDY_CORRECTEUR_HASH=$$(caddy hash-password --plaintext "$$CORRECTEUR_PASSWORD") caddy run --config /etc/caddy/Caddyfile --adapter caddyfile'
     environment:
-      DOMAINE: ${DOMAINE:?créez le fichier .env}
-      CADDY_CORRECTEUR_HASH: ${CADDY_CORRECTEUR_HASH:?créez le fichier .env}
+      DOMAINE: ${DOMAINE:-localhost}
+      CORRECTEUR_PASSWORD: ${CORRECTEUR_PASSWORD:?créez le fichier .env}
     volumes:
       - ./infra/proxy/Caddyfile:/etc/caddy/Caddyfile:ro
       - ./infra/proxy/status:/srv/status:ro
@@ -309,10 +311,11 @@ services:
 
   cloudflared:
     <<: *base
-    image: cloudflare/cloudflared:latest
+    image: cloudflare/cloudflared:2026.12.2
+    profiles: ["public"]
     command: tunnel --no-autoupdate run
     environment:
-      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?créez le fichier .env}
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
     mem_limit: 64m
     depends_on: [caddy]
 
