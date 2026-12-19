@@ -1,0 +1,87 @@
+apiVersion: 1
+datasources:
+  - name: es-temperature-1h
+    uid: es-temperature-1h
+    type: elasticsearch
+    access: proxy
+    url: http://elasticsearch:9200
+    database: "datapulse-temperature-1h"
+    basicAuth: true
+    basicAuthUser: elastic
+    editable: false
+    jsonData:
+      index: "datapulse-temperature-1h"
+      timeField: "debut"
+      esVersion: "8.0.0"
+      interval: ""
+      maxConcurrentShardRequests: 5
+    secureJsonData:
+      basicAuthPassword: $__env{ELASTIC_PASSWORD}
+  - name: es-humidite-region
+    uid: es-humidite-region
+    type: elasticsearch
+    access: proxy
+    url: http://elasticsearch:9200
+    database: "datapulse-humidite-region"
+    basicAuth: true
+    basicAuthUser: elastic
+    editable: false
+    jsonData:
+      index: "datapulse-humidite-region"
+      timeField: "debut"
+      esVersion: "8.0.0"
+      interval: ""
+      maxConcurrentShardRequests: 5
+    secureJsonData:
+      basicAuthPassword: $__env{ELASTIC_PASSWORD}
+  - name: es-parcelles
+    uid: es-parcelles
+    type: elasticsearch
+    access: proxy
+    url: http://elasticsearch:9200
+    database: "datapulse-parcelles"
+    basicAuth: true
+    basicAuthUser: elastic
+    editable: false
+    jsonData:
+      index: "datapulse-parcelles"
+      timeField: "debut"
+      esVersion: "8.0.0"
+      interval: ""
+      maxConcurrentShardRequests: 5
+    secureJsonData:
+      basicAuthPassword: $__env{ELASTIC_PASSWORD}
+  - name: es-ecart-temperature
+    uid: es-ecart-temperature
+    type: elasticsearch
+    access: proxy
+    url: http://elasticsearch:9200
+    database: "datapulse-ecart-temperature"
+    basicAuth: true
+    basicAuthUser: elastic
+    editable: false
+    jsonData:
+      index: "datapulse-ecart-temperature"
+      timeField: "heure_prevue"
+      esVersion: "8.0.0"
+      interval: ""
+      maxConcurrentShardRequests: 5
+    secureJsonData:
+      basicAuthPassword: $__env{ELASTIC_PASSWORD}
+  - name: es-pluie-hivernage
+    uid: es-pluie-hivernage
+    type: elasticsearch
+    access: proxy
+    url: http://elasticsearch:9200
+    database: "datapulse-pluie-hivernage"
+    basicAuth: true
+    basicAuthUser: elastic
+    editable: false
+    jsonData:
+      index: "datapulse-pluie-hivernage"
+      timeField: "collecte"
+      esVersion: "8.0.0"
+      interval: ""
+      maxConcurrentShardRequests: 5
+    secureJsonData:
+      basicAuthPassword: $__env{ELASTIC_PASSWORD}

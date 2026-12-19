@@ -1,0 +1,442 @@
+{
+  "id": null,
+  "uid": "datapulse-t2",
+  "title": "DataPulse - Climat et agriculture au Sénégal",
+  "tags": [
+    "datapulse",
+    "t2"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "10s",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "6 - Parcelles en alerte de stress hydrique (20 dernières min)",
+      "type": "stat",
+      "datasource": {
+        "type": "elasticsearch",
+        "uid": "es-parcelles"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "es-parcelles"
+          },
+          "query": "alerte_stress:true",
+          "alias": "",
+          "metrics": [
+            {
+              "id": "1",
+              "type": "cardinality",
+              "field": "id_parcelle"
+            }
+          ],
+          "bucketAggs": [
+            {
+              "id": "3",
+              "type": "date_histogram",
+              "field": "debut",
+              "settings": {
+                "interval": "auto",
+                "min_doc_count": "0",
+                "trimEdges": "0"
+              }
+            }
+          ],
+          "timeField": "debut"
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 8
+      },
+      "description": "Nombre de parcelles dont l'humidité moyenne sur 15 min est sous 0,11 m³/m³.",
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none"
+      },
+      "timeFrom": "20m"
+    },
+    {
+      "id": 2,
+      "title": "5 - Humidité du sol moyenne par région (fenêtre 15 min)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "elasticsearch",
+        "uid": "es-humidite-region"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "es-humidite-region"
+          },
+          "query": "",
+          "alias": "",
+          "metrics": [
+            {
+              "id": "1",
+              "type": "avg",
+              "field": "humidite_moyenne"
+            }
+          ],
+          "bucketAggs": [
+            {
+              "id": "2",
+              "type": "terms",
+              "field": "region",
+              "settings": {
+                "size": "14",
+                "order": "desc",
+                "orderBy": "_term",
+                "min_doc_count": "1"
+              }
+            },
+            {
+              "id": "3",
+              "type": "date_histogram",
+              "field": "debut",
+              "settings": {
+                "interval": "auto",
+                "min_doc_count": "0",
+                "trimEdges": "0"
+              }
+            }
+          ],
+          "timeField": "debut"
+        }
+      ],
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 18,
+        "h": 8
+      },
+      "description": "Seuil de stress : 0,11 m³/m³ (sable limoneux, arachide, FAO-56).",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 3,
+      "title": "4 - Température prévue maximale par région (fenêtre 1 h)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "elasticsearch",
+        "uid": "es-temperature-1h"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "es-temperature-1h"
+          },
+          "query": "",
+          "alias": "",
+          "metrics": [
+            {
+              "id": "1",
+              "type": "max",
+              "field": "temperature_max"
+            }
+          ],
+          "bucketAggs": [
+            {
+              "id": "2",
+              "type": "terms",
+              "field": "region",
+              "settings": {
+                "size": "14",
+                "order": "desc",
+                "orderBy": "_term",
+                "min_doc_count": "1"
+              }
+            },
+            {
+              "id": "3",
+              "type": "date_histogram",
+              "field": "debut",
+              "settings": {
+                "interval": "auto",
+                "min_doc_count": "0",
+                "trimEdges": "0"
+              }
+            }
+          ],
+          "timeField": "debut"
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 9
+      },
+      "description": "Source : API de prévision Open-Meteo.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 4,
+      "title": "7 - Écart entre température prévue et normale historique",
+      "type": "timeseries",
+      "datasource": {
+        "type": "elasticsearch",
+        "uid": "es-ecart-temperature"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "es-ecart-temperature"
+          },
+          "query": "",
+          "alias": "",
+          "metrics": [
+            {
+              "id": "1",
+              "type": "avg",
+              "field": "ecart"
+            }
+          ],
+          "bucketAggs": [
+            {
+              "id": "2",
+              "type": "terms",
+              "field": "region",
+              "settings": {
+                "size": "14",
+                "order": "desc",
+                "orderBy": "_term",
+                "min_doc_count": "1"
+              }
+            },
+            {
+              "id": "3",
+              "type": "date_histogram",
+              "field": "heure_prevue",
+              "settings": {
+                "interval": "auto",
+                "min_doc_count": "0",
+                "trimEdges": "0"
+              }
+            }
+          ],
+          "timeField": "heure_prevue"
+        }
+      ],
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 9
+      },
+      "description": "Indicateur croisé : prévision (flux) comparée à la normale ERA5 (historique).",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius"
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 5,
+      "title": "8 - Pluie de l'hivernage en cours vs moyenne historique",
+      "type": "table",
+      "datasource": {
+        "type": "elasticsearch",
+        "uid": "es-pluie-hivernage"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "es-pluie-hivernage"
+          },
+          "query": "",
+          "alias": "",
+          "metrics": [
+            {
+              "id": "1",
+              "type": "raw_data",
+              "settings": {
+                "size": "100"
+              }
+            }
+          ],
+          "bucketAggs": [],
+          "timeField": "collecte"
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 17,
+        "w": 24,
+        "h": 9
+      },
+      "description": "Indicateur croisé : cumul_mm (en cours), moyenne_mm (historique), ecart_pct et situation (en_avance / normal / en_retard).",
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {},
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "doc_id": true
+            },
+            "indexByName": {
+              "region": 0,
+              "cumul_mm": 1,
+              "moyenne_mm": 2,
+              "ecart_pct": 3,
+              "situation": 4,
+              "nb_annees": 5
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "6 (détail) - Parcelles en alerte, les plus sèches",
+      "type": "table",
+      "datasource": {
+        "type": "elasticsearch",
+        "uid": "es-parcelles"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "elasticsearch",
+            "uid": "es-parcelles"
+          },
+          "query": "alerte_stress:true",
+          "alias": "",
+          "metrics": [
+            {
+              "id": "1",
+              "type": "raw_data",
+              "settings": {
+                "size": "20"
+              }
+            }
+          ],
+          "bucketAggs": [],
+          "timeField": "debut"
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 26,
+        "w": 24,
+        "h": 8
+      },
+      "description": "Fenêtres récentes avec alerte_stress:true.",
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {},
+      "timeFrom": "20m"
+    },
+    {
+      "id": 7,
+      "title": "1 - Température moyenne par région et par mois (batch)",
+      "type": "text",
+      "gridPos": {
+        "x": 0,
+        "y": 34,
+        "w": 8,
+        "h": 5
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "En attente de publication de la table gold dans Elasticsearch (`publier_gold.py`)."
+      }
+    },
+    {
+      "id": 8,
+      "title": "2 - Cumul de pluie de l'hivernage par année (batch)",
+      "type": "text",
+      "gridPos": {
+        "x": 8,
+        "y": 34,
+        "w": 8,
+        "h": 5
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "En attente de publication de la table gold dans Elasticsearch (`publier_gold.py`)."
+      }
+    },
+    {
+      "id": 9,
+      "title": "3 - Jours de forte chaleur par décennie (batch)",
+      "type": "text",
+      "gridPos": {
+        "x": 16,
+        "y": 34,
+        "w": 8,
+        "h": 5
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "En attente de publication de la table gold dans Elasticsearch (`publier_gold.py`)."
+      }
+    },
+    {
+      "id": 10,
+      "title": "Sources et licences",
+      "type": "text",
+      "gridPos": {
+        "x": 0,
+        "y": 39,
+        "w": 24,
+        "h": 3
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "Open-Meteo (ERA5 et prévisions) : licence CC BY 4.0, attribution à Open-Meteo. Contient des informations modifiées du service Copernicus sur le changement climatique (C3S) 2026. Capteurs de parcelles : données simulées par le groupe."
+      }
+    }
+  ]
+}
