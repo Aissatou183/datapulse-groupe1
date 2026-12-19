@@ -1,0 +1,47 @@
+# Reverse proxy DataPulse : seul point d'entrée vers les interfaces web.
+# Le HTTPS (certificat géré par Cloudflare) est terminé par le tunnel Cloudflare ;
+# Caddy reçoit donc du HTTP sur le réseau Docker interne. Aucun port n'est publié sur Internet.
+# Sur une VM publique (sans tunnel), remplacer "http://" par le nom de domaine nu
+# et supprimer "auto_https off" : Caddy obtiendra alors un certificat Let's Encrypt.
+{
+	auto_https off
+}
+
+# Tableau de bord Grafana (compte correcteur en lecture seule créé dans Grafana)
+http://dashboard.{$DOMAINE} {
+	reverse_proxy grafana:3000
+}
+
+# Airflow (compte "correcteur", rôle Viewer, créé par airflow-init)
+http://airflow.{$DOMAINE} {
+	reverse_proxy airflow:8080
+}
+
+# Kafdrop n'a pas d'authentification : on l'ajoute ici (compte "correcteur")
+http://kafka.{$DOMAINE} {
+	basic_auth {
+		correcteur {$CADDY_CORRECTEUR_HASH}
+	}
+	reverse_proxy kafdrop:9000
+}
+
+# Interface Spark master (lecture seule par nature), même protection
+http://spark.{$DOMAINE} {
+	basic_auth {
+		correcteur {$CADDY_CORRECTEUR_HASH}
+	}
+	reverse_proxy spark-master:8080
+}
+
+# Page de statut : dernière sortie de verify.sh (./verify.sh --publish)
+http://status.{$DOMAINE} {
+	basic_auth {
+		correcteur {$CADDY_CORRECTEUR_HASH}
+	}
+	root * /srv/status
+	file_server
+}
+
+http://{$DOMAINE} {
+	respond "DataPulse - Groupe 1 - voir GRADING.md pour les interfaces" 200
+}
