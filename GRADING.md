@@ -1,0 +1,72 @@
+# GRADING – Groupe 1 – Thème T2 (Climat et agriculture au Sénégal)
+
+Plateforme accessible du **dimanche 20 décembre 2026 au 19 janvier 2027** (J à J+30).
+Les identifiants sont dans l'annexe confidentielle du rapport (`BigData_G1_Identifiants.pdf`).
+Remplacer `<domaine>` par le domaine indiqué dans le message de rendu.
+
+## Accès
+
+| Interface | URL | Compte | Droits | Rubriques |
+|-----------|-----|--------|--------|-----------|
+| Tableau de bord (Grafana) | https://dashboard.<domaine> | correcteur | lecture seule (Viewer) | R6, R7, R9 |
+| Airflow | https://airflow.<domaine> | correcteur | lecture seule (Viewer) | R2, R8 |
+| Kafka (Kafdrop) | https://kafka.<domaine> | correcteur | lecture seule | R3 |
+| Spark master | https://spark.<domaine> | correcteur | lecture seule | R5, R6 |
+| Statut (verify.sh) | https://status.<domaine>/verify.txt | correcteur | lecture seule | R11 |
+| API (bonus) | non réalisée | – | – | – |
+
+Aucun port d'administration (HDFS, Kafka, bases) n'est exposé sur Internet : seul le reverse proxy
+Caddy est joignable, derrière un tunnel Cloudflare (HTTPS).
+
+## Dernière sortie de verify.sh (horodatée)
+
+À copier ici avant le rendu : `./verify.sh --publish`, puis coller le contenu de
+`infra/proxy/status/verify.txt`. Version à jour en continu : https://status.<domaine>/verify.txt
+
+```
+<sortie de verify.sh : date, services, Kafka, lignes par zone, Airflow, fraîcheur>
+```
+
+## Requêtes de vérification (résultat attendu)
+
+Les requêtes Spark SQL se lancent depuis le serveur (la sortie obtenue le jour du rendu figure
+dans le rapport, chapitre 6, et dans la vidéo). Commande type :
+`docker compose exec spark-master /opt/spark/bin/spark-sql -e "<requête>"`
+
+1. `SHOW TABLES IN lake.gold;` → `fait_...`, `dim_temps`, `dim_region`, ... (à compléter)
+2. `SELECT COUNT(*) FROM lake.gold.fait_...;` → ~N lignes (à compléter)
+3. `SELECT * FROM lake.gold.fait_....snapshots;` → au moins 2 instantanés
+4. `SELECT COUNT(*) FROM lake.gold.fait_... VERSION AS OF <id>;` → time travel
+5. Bronze ERA5 : `SELECT COUNT(*), COUNT(DISTINCT departement) FROM lake.bronze.era5_horaire;`
+   → 14 885 232 lignes, 46 départements, 1990-01-01 au 2026-11-30, 0 doublon
+6. Restitution NoSQL (index Elasticsearch, données de moins de 5 min pour les index temps réel) :
+   `curl -u elastic:<mdp> "http://127.0.0.1:9200/_cat/indices/datapulse-*?v"` → 5 index datapulse-*
+   (le tableau de bord Grafana affiche ces mêmes données et se rafraîchit toutes les 10 s)
+
+## Les 8 indicateurs
+
+| N° | Indicateur | Type | Où le voir |
+|----|-----------|------|-----------|
+| 1 | Température moyenne par région et par mois + normale | Batch | Grafana |
+| 2 | Cumul de pluie de l'hivernage par région et par année | Batch | Grafana |
+| 3 | Jours de forte chaleur par région et par décennie | Batch | Grafana |
+| 4 | Température prévue maximale par région (fenêtre 1 h) | Temps réel | `datapulse-temperature-1h` |
+| 5 | Humidité du sol moyenne par région (fenêtre 15 min) | Temps réel | `datapulse-humidite-region` |
+| 6 | Parcelles en alerte de stress hydrique | Temps réel | `datapulse-parcelles` |
+| 7 | Écart température prévue / normale historique | Croisé | `datapulse-ecart-temperature` |
+| 8 | Pluie de l'hivernage en cours vs moyenne historique | Croisé | `datapulse-pluie-hivernage` |
+
+## Où trouver chaque exigence
+
+| Exigence | Fichier(s) |
+|----------|-----------|
+| Étape 1 – ingestion batch | `airflow/dags/` (DAG `ingestion_era5`), `ingestion/era5/` |
+| Étape 2 – producteur Kafka | `ingestion/producteur/` |
+| Étape 3 – lakehouse Iceberg | `sql/` (DDL), `infra/spark/` (catalogue JDBC) |
+| Étape 4 – traitements batch | `spark/batch/`, `mapreduce/` |
+| Étape 5 – temps réel | `spark/streaming/streaming.py` |
+| Étape 6 – restitution | `serving/` (modèle Elasticsearch : `serving/README.md`) |
+| Étape 7 – orchestration | `airflow/dags/` (dont `supervision_streaming`) |
+| Étape 8 – visualisation | `dashboard/` (export JSON Grafana) |
+| Étape 9 – vérification et tests | `verify.sh`, `tests/`, `.github/workflows/tests.yml` |
+| Déploiement et sécurité | `docker-compose.yml`, `infra/proxy/Caddyfile`, `.env.example` |
