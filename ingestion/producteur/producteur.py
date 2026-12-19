@@ -3,6 +3,7 @@ import json
 import os
 import random
 import signal
+import sys
 import threading
 import time
 from datetime import datetime, timezone
@@ -11,6 +12,7 @@ from confluent_kafka import Producer
 
 import previsions
 import simulation
+from suivi_livraison import SuiviLivraison
 
 SERVEURS = os.getenv("KAFKA_SERVEURS", "kafka:19092")
 NB_PARCELLES = int(os.getenv("NB_PARCELLES", "300"))
@@ -24,9 +26,21 @@ pluie_par_region = {}         # mm/h, mis à jour par les prévisions, lu par le
 arret = threading.Event()
 
 
+suivi = SuiviLivraison()
+blocage = threading.Event()
+
+
 def erreur_livraison(erreur, message):
-    if erreur is not None:
-        print("Échec d'envoi vers %s : %s" % (message.topic(), erreur), flush=True)
+    if erreur is None:
+        suivi.livraison_reussie()
+        return
+    bloque, ligne = suivi.echec("%s : %s" % (message.topic(), erreur))
+    if ligne:
+        print(ligne, flush=True)
+    if bloque:
+        print("Producteur bloqué : arrêt, Docker va le relancer", flush=True)
+        blocage.set()
+        arret.set()
 
 
 def envoyer(producteur, topic, cle, valeur):
@@ -75,11 +89,14 @@ def boucle_capteurs(producteur):
 
 def main():
     producteur = Producer({"bootstrap.servers": SERVEURS, "enable.idempotence": True,
-                           "linger.ms": 100})
+                           "linger.ms": 100,
+                           "message.timeout.ms": 30000})
     for s in (signal.SIGINT, signal.SIGTERM):
         signal.signal(s, lambda *_: arret.set())
     threading.Thread(target=boucle_previsions, args=(producteur,), daemon=True).start()
     boucle_capteurs(producteur)
+    if blocage.is_set():
+        sys.exit(1)
     producteur.flush(10)
 
 
