@@ -8,6 +8,16 @@
 ## Hébergement (12 Go ou plus) : tout démarrer
     docker compose up -d
 
+## Mise en ligne (profil public : Caddy + tunnel Cloudflare)
+Sans configuration, `docker compose up -d` démarre toute la plateforme **sauf** Caddy et le tunnel (profil `public`). Pour l'exposer sur Internet :
+
+1. Dans Cloudflare Zero Trust, créer un tunnel et copier son token. Ajouter des noms d'hôte publics `dashboard.<domaine>`, `airflow.<domaine>`, `kafka.<domaine>`, `spark.<domaine>`, `status.<domaine>` et `<domaine>`, tous vers `http://caddy:80`.
+2. Dans `.env`, renseigner `DOMAINE` (domaine géré par Cloudflare) et `CLOUDFLARE_TUNNEL_TOKEN`, puis ajouter la ligne `COMPOSE_PROFILES=public`.
+3. Lancer `docker compose up -d`.
+4. Créer le compte Grafana en lecture seule : `bash infra/grafana/creer_correcteur.sh`
+5. Publier l'état de la plateforme : `bash verify.sh --publish`
+
+Le compte `correcteur` utilise un seul mot de passe, `CORRECTEUR_PASSWORD` (généré dans `.env` par `generer_env.py`). Il sert pour Airflow, Grafana, Kafdrop, Spark et la page de statut. Caddy calcule lui-même le hash au démarrage : rien n'est écrit dans le dépôt.
 ## En local sur 8 Go : un groupe à la fois
 | Groupe | Démarrer | Vérifier |
 |---|---|---|

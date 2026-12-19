@@ -6,9 +6,10 @@ ici = Path(__file__).parent
 cible = ici / ".env"
 if cible.exists():
     sys.exit(".env existe déjà : rien n'a été modifié.")
+A_LAISSER_VIDE = {"DOMAINE=", "CLOUDFLARE_TUNNEL_TOKEN="}
 lignes = []
 for ligne in (ici / ".env.example").read_text(encoding="utf-8").splitlines():
-    if ligne.endswith("=") and not ligne.startswith("#"):
+    if ligne.endswith("=") and not ligne.startswith("#") and ligne not in A_LAISSER_VIDE:
         if ligne == "AIRFLOW_FERNET_KEY=":
             ligne += base64.urlsafe_b64encode(os.urandom(32)).decode()
         else:
