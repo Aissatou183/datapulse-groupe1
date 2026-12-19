@@ -180,6 +180,8 @@ services:
       ICEBERG_DB_PASSWORD: ${ICEBERG_DB_PASSWORD:?créez le fichier .env}
     ports:
       - "127.0.0.1:8081:8080"
+    volumes:
+      - ./ingestion/era5/departements.csv:/opt/ref/departements.csv:ro
     mem_limit: 896m
     depends_on:
       postgres: { condition: service_healthy }
@@ -197,6 +199,8 @@ services:
       SPARK_DAEMON_MEMORY: 256m
       HADOOP_USER_NAME: hadoop
       ICEBERG_DB_PASSWORD: ${ICEBERG_DB_PASSWORD:?créez le fichier .env}
+    volumes:
+      - ./ingestion/era5/departements.csv:/opt/ref/departements.csv:ro
     mem_limit: 2g
     depends_on:
       spark-master: { condition: service_healthy }
@@ -251,6 +255,8 @@ services:
     volumes:
       - ./airflow/dags:/opt/airflow/dags
       - ./ingestion:/opt/airflow/ingestion:ro
+      - ./spark/batch:/opt/airflow/spark_batch:ro
+      - ./ingestion/era5/departements.csv:/opt/ref/departements.csv:ro
       - airflow-logs:/opt/airflow/logs
     ports: ["127.0.0.1:8080:8080"]
     mem_limit: 1536m
