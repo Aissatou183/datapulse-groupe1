@@ -7,6 +7,7 @@ from datetime import date, datetime
 
 import pytest
 from pyspark.sql import SparkSession
+from pyspark.sql import functions as F
 
 import silver_to_gold as g
 
@@ -38,7 +39,12 @@ def ligne(departement, heure, temperature=30.0):
 
 
 def silver(spark, lignes):
-    return spark.createDataFrame(lignes, SCHEMA_SILVER)
+    # Heures passees en texte puis converties par Spark (session en UTC) : le resultat ne depend
+    # pas du fuseau de la machine qui lance les tests.
+    brut = [(lg[0], lg[1].strftime("%Y-%m-%d %H:%M:%S")) + tuple(lg[2:]) for lg in lignes]
+    schema = SCHEMA_SILVER.replace("heure TIMESTAMP", "heure STRING")
+    df = spark.createDataFrame(brut, schema)
+    return df.withColumn("heure", F.col("heure").cast("timestamp"))
 
 
 def referentiel(spark):
@@ -55,8 +61,9 @@ def test_dim_temps_hivernage_de_juin_a_octobre(spark):
         datetime(2025, 11, 1, 0): "saison_seche",
     }
     df = silver(spark, [ligne("Dakar", h) for h in attendu])
-    obtenu = {r["heure"]: r["saison"] for r in g.build_dim_temps(df).collect()}
-    assert obtenu == attendu
+    dim = g.build_dim_temps(df).withColumn("h", F.date_format("heure", "yyyy-MM-dd HH:mm:ss"))
+    obtenu = {r["h"]: r["saison"] for r in dim.collect()}
+    assert obtenu == {h.strftime("%Y-%m-%d %H:%M:%S"): s for h, s in attendu.items()}
 
 
 def test_dim_temps_une_ligne_par_heure_distincte(spark):
