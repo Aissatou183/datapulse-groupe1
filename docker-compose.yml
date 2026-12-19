@@ -253,7 +253,7 @@ services:
       - ./ingestion:/opt/airflow/ingestion:ro
       - airflow-logs:/opt/airflow/logs
     ports: ["127.0.0.1:8080:8080"]
-    mem_limit: 2304m
+    mem_limit: 1536m
     depends_on:
       airflow-init: { condition: service_completed_successfully }
 
@@ -278,9 +278,37 @@ services:
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?créez le fichier .env}
       GF_USERS_ALLOW_SIGN_UP: "false"
-    volumes: [grafana-data:/var/lib/grafana]
+      GF_SERVER_ROOT_URL: https://dashboard.${DOMAINE:?créez le fichier .env}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:?créez le fichier .env}
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./dashboard:/var/lib/grafana/dashboards:ro
     ports: ["127.0.0.1:3000:3000"]
     mem_limit: 256m
+
+  # ---------- Point d'entrée HTTPS (reverse proxy + tunnel) ----------
+  caddy:
+    <<: *base
+    image: caddy:2
+    environment:
+      DOMAINE: ${DOMAINE:?créez le fichier .env}
+      CADDY_CORRECTEUR_HASH: ${CADDY_CORRECTEUR_HASH:?créez le fichier .env}
+    volumes:
+      - ./infra/proxy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./infra/proxy/status:/srv/status:ro
+    mem_limit: 64m
+    depends_on: [grafana, airflow, kafdrop, spark-master]
+
+  cloudflared:
+    <<: *base
+    image: cloudflare/cloudflared:latest
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?créez le fichier .env}
+    mem_limit: 64m
+    depends_on: [caddy]
 
 volumes:
   namenode-data:
