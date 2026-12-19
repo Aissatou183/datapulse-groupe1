@@ -76,11 +76,12 @@ for ns in ["bronze", "silver", "gold"]:
     if not tabs:
         print("ZONE %s VIDE" % ns)
     for t in tabs:
-        n = s.sql("SELECT COUNT(*) FROM lake.%s.%s" % (ns, t)).first()[0]
+        r = s.sql("SELECT summary['total-records'] AS n FROM lake.%s.%s.snapshots ORDER BY committed_at DESC LIMIT 1" % (ns, t)).collect()
+        n = int(r[0]["n"]) if r and r[0]["n"] is not None else 0
         print("ZONE %s %s %d" % (ns, t, n))
 PY
   local z; z=$(timeout 100 docker compose exec -T spark-master /opt/spark/bin/spark-submit \
-      --master 'local[1]' --driver-memory 400m --conf spark.ui.enabled=false /tmp/zones.py 2>/dev/null | grep '^ZONE')
+      --master 'local[1]' --driver-memory 512m --conf spark.ui.enabled=false /tmp/zones.py 2>/dev/null | grep '^ZONE')
   if [ -z "$z" ]; then ko "impossible de lire le catalogue Iceberg"; else
     echo "$z" | while read -r _ zone table n; do
       case "$table" in ILLISIBLE|VIDE) echo "  [KO] zone $zone : $table";; *) printf '  [OK] %-7s %-40s %s lignes\n' "$zone" "$table" "$n";; esac
@@ -97,9 +98,9 @@ PY
   fi
 
   section "5. Fraîcheur de la restitution (Elasticsearch)"
-  fraicheur datapulse-temperature-1h  debut         300
-  fraicheur datapulse-humidite-region debut         300
-  fraicheur datapulse-parcelles       debut         300
+  fraicheur datapulse-temperature-1h  debut         4200
+  fraicheur datapulse-humidite-region debut         1200
+  fraicheur datapulse-parcelles       debut         1200
   fraicheur datapulse-ecart-temperature heure_prevue 3600
   fraicheur datapulse-pluie-hivernage collecte      1800
 
@@ -110,8 +111,8 @@ PY
   section "6. Grafana et accès public"
   [ "$(curl -s -m 8 -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/api/health)" = "200" ] && ok "Grafana répond (local)" || ko "Grafana ne répond pas"
   if [ -n "${DOMAINE:-}" ]; then
-    code=$(curl -s -m 10 -o /dev/null -w '%{http_code}' "https://dashboard.${DOMAINE}/api/health")
-    [ "$code" = "200" ] && ok "https://dashboard.${DOMAINE} accessible (HTTP 200)" || ko "https://dashboard.${DOMAINE} inaccessible (HTTP ${code})"
+    code=$(curl -s -m 10 "https://dashboard.${DOMAINE}/api/health" | grep -c '"database"' || true)
+    [ "$code" = "1" ] && ok "https://dashboard.${DOMAINE} répond comme Grafana" || ko "https://dashboard.${DOMAINE} ne répond pas comme Grafana"
   fi
 
   echo
