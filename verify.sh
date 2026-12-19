@@ -29,12 +29,20 @@ fraicheur() {
   else ko "$idx : ${n} docs, dernier ${champ}=${t} (écart ${age}s > seuil ${seuil}s)"; fi
 }
 
+# non_vide <index> : un index batch doit exister et contenir des documents
+non_vide() {
+  local n
+  n=$(curl -s -m 10 -u "elastic:${ELASTIC_PASSWORD}" "http://127.0.0.1:9200/$1/_count" | grep -o '"count":[0-9]*' | grep -o '[0-9]*$')
+  if [ -n "$n" ] && [ "$n" -gt 0 ]; then ok "$1 : ${n} docs (batch)"; else ko "$1 : index vide ou illisible"; fi
+}
+
 main() {
   local debut; debut=$(date +%s)
   echo "DataPulse verify.sh - $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
   section "1. Services Docker"
-  local attendus="namenode datanode kafka kafdrop spark-master spark-worker spark-streaming producteur postgres airflow elasticsearch grafana caddy cloudflared"
+  local attendus="namenode datanode kafka kafdrop spark-master spark-worker spark-streaming producteur postgres airflow elasticsearch grafana"
+  case ",${COMPOSE_PROFILES:-}," in *,public,*) attendus="$attendus caddy cloudflared";; esac
   local actifs; actifs=$(docker compose ps --status running --format '{{.Service}}' 2>/dev/null)
   for s in $attendus; do
     echo "$actifs" | grep -qx "$s" && ok "$s" || ko "$s arrêté"
@@ -95,6 +103,10 @@ PY
   fraicheur datapulse-ecart-temperature heure_prevue 3600
   fraicheur datapulse-pluie-hivernage collecte      1800
 
+  non_vide datapulse-batch-temperature-mensuelle
+  non_vide datapulse-batch-pluie-hivernage
+  non_vide datapulse-batch-forte-chaleur
+
   section "6. Grafana et accès public"
   [ "$(curl -s -m 8 -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/api/health)" = "200" ] && ok "Grafana répond (local)" || ko "Grafana ne répond pas"
   if [ -n "${DOMAINE:-}" ]; then
@@ -105,12 +117,12 @@ PY
   echo
   echo "Durée : $(( $(date +%s) - debut )) s - anomalies : ${KO}"
   [ "$KO" -eq 0 ] && echo "RÉSULTAT : PLATEFORME OK" || echo "RÉSULTAT : ${KO} POINT(S) À CORRIGER"
+  [ "$KO" -eq 0 ]
 }
 
 if [ "${1:-}" = "--publish" ]; then
   mkdir -p infra/proxy/status
   main | tee infra/proxy/status/verify.txt
-else
-  main
+  exit "${PIPESTATUS[0]}"
 fi
-[ "$KO" -eq 0 ]
+main
