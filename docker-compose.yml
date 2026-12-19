@@ -110,6 +110,7 @@ services:
     environment:
       KAFKA_BROKERCONNECT: kafka:19092
       JVM_OPTS: -Xms64M -Xmx192M
+      CMD_ARGS: --topic.deleteEnabled=false --topic.createEnabled=false
     ports: ["127.0.0.1:9000:9000"]
     mem_limit: 384m
     depends_on:
@@ -176,6 +177,7 @@ services:
     environment:
       SPARK_MASTER_HOST: spark-master
       SPARK_DAEMON_MEMORY: 256m
+      SPARK_MASTER_OPTS: -Dspark.ui.killEnabled=false
       HADOOP_USER_NAME: hadoop
       ICEBERG_DB_PASSWORD: ${ICEBERG_DB_PASSWORD:?créez le fichier .env}
     ports:

@@ -20,6 +20,8 @@ esac
 
 # Garantit le rôle Viewer dans l'organisation principale
 uid=$(curl -s -u "admin:${GRAFANA_ADMIN_PASSWORD}" "$URL/api/users/lookup?loginOrEmail=correcteur" | grep -o '"id":[0-9]*' | head -1 | grep -o '[0-9]*')
-curl -s -o /dev/null -u "admin:${GRAFANA_ADMIN_PASSWORD}" -H 'Content-Type: application/json' \
-  -X PATCH "$URL/api/orgs/1/users/${uid}" -d '{"role":"Viewer"}'
+[ -n "$uid" ] || { echo "Échec : compte correcteur introuvable dans Grafana"; exit 1; }
+code=$(curl -s -o /dev/null -w '%{http_code}' -u "admin:${GRAFANA_ADMIN_PASSWORD}" -H 'Content-Type: application/json' \
+  -X PATCH "$URL/api/orgs/1/users/${uid}" -d '{"role":"Viewer"}')
+[ "$code" = "200" ] || { echo "Échec du passage en Viewer (HTTP $code)"; exit 1; }
 echo "Rôle Viewer (lecture seule) appliqué à l'utilisateur ${uid}."
