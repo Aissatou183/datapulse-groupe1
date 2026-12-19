@@ -10,8 +10,8 @@ Remplacer `<domaine>` par le domaine indiqué dans le message de rendu.
 |-----------|-----|--------|--------|-----------|
 | Tableau de bord (Grafana) | https://dashboard.<domaine> | correcteur | lecture seule (Viewer) | R6, R7, R9 |
 | Airflow | https://airflow.<domaine> | correcteur | lecture seule (Viewer) | R2, R8 |
-| Kafka (Kafdrop) | https://kafka.<domaine> | correcteur | lecture seule | R3 |
-| Spark master | https://spark.<domaine> | correcteur | lecture seule | R5, R6 |
+| Kafka (Kafdrop) | https://kafka.<domaine> | correcteur | consultation ; création et suppression de topics désactivées dans l'interface | R3 |
+| Spark master | https://spark.<domaine> | correcteur | consultation ; arrêt d'applications depuis l'interface désactivé | R5, R6 |
 | Statut (verify.sh) | https://status.<domaine>/verify.txt | correcteur | lecture seule | R11 |
 | API (bonus) | non réalisée | – | – | – |
 
@@ -33,15 +33,15 @@ Les requêtes Spark SQL se lancent depuis le serveur (la sortie obtenue le jour 
 dans le rapport, chapitre 6, et dans la vidéo). Commande type :
 `docker compose exec spark-master /opt/spark/bin/spark-sql -e "<requête>"`
 
-1. `SHOW TABLES IN lake.gold;` → `fait_...`, `dim_temps`, `dim_region`, ... (à compléter)
-2. `SELECT COUNT(*) FROM lake.gold.fait_...;` → ~N lignes (à compléter)
+1. `SHOW TABLES IN lake.gold;` → 13 tables dont `fait_meteo_horaire`, `dim_temps`, `dim_region`, `dim_departement` et les tables d'indicateurs.
+2. `SELECT COUNT(*) FROM lake.gold.fait_meteo_horaire;` → 14 885 232 lignes (46 départements × 323 592 heures).
 3. `SELECT * FROM lake.gold.fait_....snapshots;` → au moins 2 instantanés
 4. `SELECT COUNT(*) FROM lake.gold.fait_... VERSION AS OF <id>;` → time travel
 5. Bronze ERA5 : `SELECT COUNT(*), COUNT(DISTINCT departement) FROM lake.bronze.era5_horaire;`
    → 14 885 232 lignes, 46 départements, 1990-01-01 au 2026-11-30, 0 doublon
-6. Restitution NoSQL (index Elasticsearch, données de moins de 5 min pour les index temps réel) :
-   `curl -u elastic:<mdp> "http://127.0.0.1:9200/_cat/indices/datapulse-*?v"` → 5 index datapulse-*
-   (le tableau de bord Grafana affiche ces mêmes données et se rafraîchit toutes les 10 s)
+6. Restitution NoSQL (index Elasticsearch, non exposé sur Internet) : la section 5 de `verify.sh` liste les 8 index `datapulse-*` (5 temps réel et 3 batch) avec leur fraîcheur. Seuils : 20 min pour les fenêtres de 15 min, 70 min pour la fenêtre d'une heure.
+   Dernière sortie : https://status.<domaine>/verify.txt
+   Le tableau de bord Grafana affiche ces mêmes données.
 
 ## Les 8 indicateurs
 
