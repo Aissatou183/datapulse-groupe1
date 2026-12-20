@@ -13,7 +13,7 @@ Remplacer `<domaine>` par le domaine indiqué dans le message de rendu.
 | Kafka (Kafdrop) | https://kafka.<domaine> | correcteur | consultation ; création et suppression de topics désactivées dans l'interface | R3 |
 | Spark master | https://spark.<domaine> | correcteur | consultation ; arrêt d'applications depuis l'interface désactivé | R5, R6 |
 | Statut (verify.sh) | https://status.<domaine>/verify.txt | correcteur | lecture seule | R11 |
-| API (bonus) | non réalisée | – | – | – |
+| API REST (bonus) | https://<domaine>/api/health (public) ; indicateurs : https://<domaine>/api/indicateurs/temperature-prevue, /parcelles-en-alerte, /pluie-hivernage | correcteur (indicateurs) | lecture seule | Bonus (+2) |
 
 Aucun port d'administration (HDFS, Kafka, bases) n'est exposé sur Internet : seul le reverse proxy
 Caddy est joignable, derrière un tunnel Cloudflare (HTTPS).
