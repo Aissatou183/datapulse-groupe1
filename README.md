@@ -69,8 +69,9 @@ Les tests s'exécutent aussi à chaque `push` (GitHub Actions, `.github/workflow
 | postgres / airflow | 256 / 1536 |
 | elasticsearch / grafana | 1536 / 256 |
 | caddy / cloudflared | 64 / 64 |
+| api | 96 |
 | producteur / spark-streaming | 128 / 1024 |
-| **Total** | **10624** |
+| **Total** | **10720** |
 
 Ces valeurs sont des plafonds (`mem_limit`) des services permanents ; les conteneurs d'initialisation (`hdfs-init`, `kafka-init`, `airflow-init`) s'arrêtent après leur travail. La consommation réelle est plus basse : elle est mesurée avec `docker stats` (voir le rapport, chapitre 10). Le reverse proxy (Caddy) et le tunnel Cloudflare sont inclus.
 
@@ -128,3 +129,14 @@ Tests : `pip install pytest pyspark==3.5.10` puis `pytest tests/test_streaming.p
 Le DAG `supervision_streaming` vérifie toutes les 10 minutes que les index `datapulse-*` contiennent
 des données récentes. Un index vide, périmé ou illisible fait échouer la tâche et écrit une ligne dans
 `/opt/airflow/logs/alertes.log`. L'activer dans Airflow une fois le streaming démarré.
+
+## API REST (bonus)
+Petite API Flask qui lit Elasticsearch et expose 3 indicateurs (4, 6 et 8) ; elle démarre avec `docker compose up -d`.
+
+    curl http://localhost:8000/api/health
+    curl http://localhost:8000/api/indicateurs/temperature-prevue
+    curl http://localhost:8000/api/indicateurs/parcelles-en-alerte
+    curl http://localhost:8000/api/indicateurs/pluie-hivernage
+
+Via le reverse proxy : `/api/health` est public (sonde), les indicateurs demandent le compte `correcteur`.
+Tests : `pytest tests/test_api.py` (Elasticsearch simulé).

@@ -298,6 +298,18 @@ services:
     ports: ["127.0.0.1:3000:3000"]
     mem_limit: 256m
 
+  # ---------- API REST (bonus) : 3 indicateurs depuis Elasticsearch, route /api/health ----------
+  api:
+    <<: *base
+    image: datapulse/api:1.0
+    build: ./api
+    environment:
+      ES_URL: http://elasticsearch:9200
+      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:?créez le fichier .env}
+    ports: ["127.0.0.1:8000:8000"]
+    mem_limit: 96m
+    depends_on: [elasticsearch]
+
   # ---------- Point d'entrée HTTPS (reverse proxy + tunnel) ----------
   caddy:
     <<: *base
@@ -311,7 +323,7 @@ services:
       - ./infra/proxy/Caddyfile:/etc/caddy/Caddyfile:ro
       - ./infra/proxy/status:/srv/status:ro
     mem_limit: 64m
-    depends_on: [grafana, airflow, kafdrop, spark-master]
+    depends_on: [grafana, airflow, kafdrop, spark-master, api]
 
   cloudflared:
     <<: *base

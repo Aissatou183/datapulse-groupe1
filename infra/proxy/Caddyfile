@@ -42,6 +42,18 @@ http://status.{$DOMAINE} {
 	file_server
 }
 
+# API REST (bonus) : /api/health est public (sonde), les indicateurs demandent le compte "correcteur"
 http://{$DOMAINE} {
-	respond "DataPulse - Groupe 1 - voir GRADING.md pour les interfaces" 200
+	handle /api/health {
+		reverse_proxy api:8000
+	}
+	handle /api/* {
+		basic_auth {
+			correcteur {$CADDY_CORRECTEUR_HASH}
+		}
+		reverse_proxy api:8000
+	}
+	handle {
+		respond "DataPulse - Groupe 1 - voir GRADING.md pour les interfaces" 200
+	}
 }
