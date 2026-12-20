@@ -66,23 +66,19 @@ Les tests s'exécutent aussi à chaque `push` (GitHub Actions, `.github/workflow
 | namenode / datanode | 768 / 640 |
 | kafka / kafdrop | 1024 / 384 |
 | spark-master / spark-worker | 896 / 2048 |
-| postgres / airflow | 256 / 2304 |
+| postgres / airflow | 256 / 1536 |
 | elasticsearch / grafana | 1536 / 256 |
+| caddy / cloudflared | 64 / 64 |
 | producteur / spark-streaming | 128 / 1024 |
-| **Total** | **11264** |
+| **Total** | **10624** |
 
-Le total (11 Gio) dépasse la limite du sujet (moins de 11 Go, système compris). Il reste à arbitrer
-(par exemple arrêter kafdrop hors démonstration, ou réduire Airflow) puis à mesurer avec `docker stats`.
-Ces valeurs sont des plafonds : la consommation réelle est plus basse.
-Reste à ajouter : le reverse proxy.
+Ces valeurs sont des plafonds (`mem_limit`) des services permanents ; les conteneurs d'initialisation (`hdfs-init`, `kafka-init`, `airflow-init`) s'arrêtent après leur travail. La consommation réelle est plus basse : elle est mesurée avec `docker stats` (voir le rapport, chapitre 10). Le reverse proxy (Caddy) et le tunnel Cloudflare sont inclus.
 
 ## Sources et licences
 - Open-Meteo Historical API (ERA5) : licence CC BY 4.0, attribution à Open-Meteo.
 - Contient des informations modifiées du service Copernicus sur le changement climatique (C3S) 2026.
 - Capteurs de parcelles : données simulées par le groupe.
 
-## À faire ensuite
-Reverse proxy HTTPS, comptes en lecture seule (Grafana, Kafdrop), lancement de Spark depuis Airflow.
 
 ## Temps réel : producteur, streaming, Elasticsearch
     docker compose up -d --build producteur spark-streaming
