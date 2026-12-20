@@ -185,6 +185,7 @@ services:
     volumes:
       - ./ingestion/era5/departements.csv:/opt/ref/departements.csv:ro
       - ./sql:/opt/sql:ro
+      - ./mapreduce:/opt/mapreduce:ro
     mem_limit: 896m
     depends_on:
       postgres: { condition: service_healthy }
@@ -321,6 +322,20 @@ services:
       TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
     mem_limit: 64m
     depends_on: [caddy]
+
+
+  # ---------- Outil : comparaison MapReduce / Spark (ne demarre pas avec up -d) ----------
+  mapreduce:
+    <<: *hadoop
+    profiles: ["outils"]
+    restart: "no"
+    command: bash /opt/mapreduce/lancer_mr.sh
+    environment:
+      HADOOP_USER_NAME: hadoop
+      HADOOP_CLIENT_OPTS: -Xmx768m
+    volumes:
+      - ./mapreduce:/opt/mapreduce:ro
+    mem_limit: 1g
 
 volumes:
   namenode-data:
