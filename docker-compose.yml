@@ -184,6 +184,7 @@ services:
       - "127.0.0.1:8081:8080"
     volumes:
       - ./ingestion/era5/departements.csv:/opt/ref/departements.csv:ro
+      - ./sql:/opt/sql:ro
     mem_limit: 896m
     depends_on:
       postgres: { condition: service_healthy }
