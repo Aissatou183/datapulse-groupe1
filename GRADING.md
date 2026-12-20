@@ -35,13 +35,15 @@ dans le rapport, chapitre 6, et dans la vidéo). Commande type :
 
 1. `SHOW TABLES IN lake.gold;` → 13 tables dont `fait_meteo_horaire`, `dim_temps`, `dim_region`, `dim_departement` et les tables d'indicateurs.
 2. `SELECT COUNT(*) FROM lake.gold.fait_meteo_horaire;` → 14 885 232 lignes (46 départements × 323 592 heures).
-3. `SELECT * FROM lake.gold.fait_....snapshots;` → au moins 2 instantanés
-4. `SELECT COUNT(*) FROM lake.gold.fait_... VERSION AS OF <id>;` → time travel
+3. `SELECT * FROM lake.gold.fait_meteo_horaire.snapshots;` → au moins 2 instantanés
+4. `SELECT COUNT(*) FROM lake.gold.fait_meteo_horaire VERSION AS OF <id>;` → time travel
 5. Bronze ERA5 : `SELECT COUNT(*), COUNT(DISTINCT departement) FROM lake.bronze.era5_horaire;`
    → 14 885 232 lignes, 46 départements, 1990-01-01 au 2026-11-30, 0 doublon
 6. Restitution NoSQL (index Elasticsearch, non exposé sur Internet) : la section 5 de `verify.sh` liste les 8 index `datapulse-*` (5 temps réel et 3 batch) avec leur fraîcheur. Seuils : 20 min pour les fenêtres de 15 min, 70 min pour la fenêtre d'une heure.
    Dernière sortie : https://status.<domaine>/verify.txt
    Le tableau de bord Grafana affiche ces mêmes données.
+
+7. Demonstration time travel et evolution de schema : `docker compose exec spark-master /opt/spark/bin/spark-submit /opt/sql/demo_iceberg.py`
 
 ## Les 8 indicateurs
 
