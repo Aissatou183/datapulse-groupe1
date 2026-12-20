@@ -1,0 +1,13 @@
+Comparaison MapReduce / Spark - 2026-12-20 12:47 UTC
+Indicateur : temperature moyenne par departement et par annee (silver.era5_horaire, annee >= 2025)
+Entree : 771696 lignes, 14.1M (TSV dans HDFS)
+Conditions : 1 NameNode + 1 DataNode, replication 1 ; MapReduce en mode local (Hadoop 3.4.3, Python 3, conteneur de 1 Go) ; Spark 3.5.10 (1 worker, 1 coeur, executeur de 768 Mo)
+Les durees incluent le demarrage de la JVM (hadoop jar / spark-submit).
+
+| Critere | MapReduce (Streaming, Python) | Spark (PySpark) |
+|---|---|---|
+| Temps d'execution | 10 s | 22 s |
+| Lignes de code (hors commentaires et lignes vides) | 21 (mapper + reducer) | 12 |
+| Lignes en sortie | 92 | 92 |
+
+Lignes identiques entre les deux sorties : 92 sur 92
