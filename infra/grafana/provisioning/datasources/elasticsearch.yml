@@ -85,3 +85,54 @@ datasources:
       maxConcurrentShardRequests: 5
     secureJsonData:
       basicAuthPassword: $__env{ELASTIC_PASSWORD}
+  - name: es-batch-temperature
+    uid: es-batch-temperature
+    type: elasticsearch
+    access: proxy
+    url: http://elasticsearch:9200
+    database: "datapulse-batch-temperature-mensuelle"
+    basicAuth: true
+    basicAuthUser: elastic
+    editable: false
+    jsonData:
+      index: "datapulse-batch-temperature-mensuelle"
+      timeField: "periode"
+      esVersion: "8.0.0"
+      interval: ""
+      maxConcurrentShardRequests: 5
+    secureJsonData:
+      basicAuthPassword: $__env{ELASTIC_PASSWORD}
+  - name: es-batch-pluie
+    uid: es-batch-pluie
+    type: elasticsearch
+    access: proxy
+    url: http://elasticsearch:9200
+    database: "datapulse-batch-pluie-hivernage"
+    basicAuth: true
+    basicAuthUser: elastic
+    editable: false
+    jsonData:
+      index: "datapulse-batch-pluie-hivernage"
+      timeField: "debut"
+      esVersion: "8.0.0"
+      interval: ""
+      maxConcurrentShardRequests: 5
+    secureJsonData:
+      basicAuthPassword: $__env{ELASTIC_PASSWORD}
+  - name: es-batch-chaleur
+    uid: es-batch-chaleur
+    type: elasticsearch
+    access: proxy
+    url: http://elasticsearch:9200
+    database: "datapulse-batch-forte-chaleur"
+    basicAuth: true
+    basicAuthUser: elastic
+    editable: false
+    jsonData:
+      index: "datapulse-batch-forte-chaleur"
+      timeField: "debut"
+      esVersion: "8.0.0"
+      interval: ""
+      maxConcurrentShardRequests: 5
+    secureJsonData:
+      basicAuthPassword: $__env{ELASTIC_PASSWORD}
