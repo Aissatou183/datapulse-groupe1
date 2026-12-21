@@ -42,12 +42,11 @@
           "bucketAggs": [
             {
               "id": "3",
-              "type": "date_histogram",
-              "field": "debut",
+              "type": "terms",
+              "field": "alerte_stress",
               "settings": {
-                "interval": "auto",
-                "min_doc_count": "0",
-                "trimEdges": "0"
+                "size": "1",
+                "min_doc_count": "1"
               }
             }
           ],
@@ -67,11 +66,11 @@
       },
       "options": {
         "reduceOptions": {
+          "values": false,
           "calcs": [
             "lastNotNull"
           ],
-          "fields": "",
-          "values": false
+          "fields": "/^Unique Count$/"
         },
         "colorMode": "background",
         "graphMode": "none"
@@ -320,7 +319,15 @@
           "id": "organize",
           "options": {
             "excludeByName": {
-              "doc_id": true
+              "doc_id": true,
+              "_id": true,
+              "_index": true,
+              "_type": true,
+              "highlight": true,
+              "sort": true,
+              "code_region": true,
+              "complet": true,
+              "date_comparaison": true
             },
             "indexByName": {
               "region": 0,
@@ -356,7 +363,7 @@
               "id": "1",
               "type": "raw_data",
               "settings": {
-                "size": "20"
+                "size": "500"
               }
             }
           ],
@@ -376,7 +383,35 @@
         "overrides": []
       },
       "options": {},
-      "timeFrom": "20m"
+      "timeFrom": "20m",
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "_id": true,
+              "_index": true,
+              "_type": true,
+              "highlight": true,
+              "sort": true,
+              "code_region": true,
+              "doc_id": true,
+              "fin": true,
+              "alerte_stress": true
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "humidite_moyenne"
+              }
+            ]
+          }
+        }
+      ]
     },
     {
       "id": 7,
