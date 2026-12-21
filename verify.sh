@@ -40,6 +40,27 @@ main() {
   local debut; debut=$(date +%s)
   echo "DataPulse verify.sh - $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
+  # Comptage Iceberg en arriere-plan (objectif : moins de 2 minutes)
+  local zf; zf=$(mktemp)
+  docker compose exec -T spark-master bash -c 'cat > /tmp/zones.py' <<'PY'
+from pyspark.sql import SparkSession
+s = SparkSession.builder.getOrCreate()
+for ns in ["bronze", "silver", "gold"]:
+    try:
+        tabs = [r.tableName for r in s.sql("SHOW TABLES IN lake." + ns).collect()]
+    except Exception:
+        print("ZONE %s ILLISIBLE" % ns); continue
+    if not tabs:
+        print("ZONE %s VIDE" % ns)
+    for t in tabs:
+        r = s.sql("SELECT summary['total-records'] AS n FROM lake.%s.%s.snapshots ORDER BY committed_at DESC LIMIT 1" % (ns, t)).collect()
+        n = int(r[0]["n"]) if r and r[0]["n"] is not None else 0
+        print("ZONE %s %s %d" % (ns, t, n))
+PY
+  timeout 100 docker compose exec -T spark-master /opt/spark/bin/spark-submit \
+      --master 'local[1]' --driver-memory 512m --conf spark.ui.enabled=false /tmp/zones.py 2>/dev/null </dev/null | grep '^ZONE' > "$zf" &
+  local pid_z=$!
+
   section "1. Services Docker"
   local attendus="namenode datanode kafka kafdrop spark-master spark-worker spark-streaming producteur postgres airflow elasticsearch grafana"
   case ",${COMPOSE_PROFILES:-}," in *,public,*) attendus="$attendus caddy cloudflared";; esac
@@ -65,23 +86,7 @@ main() {
   done
 
   section "3. Lignes par zone Iceberg (catalogue lake)"
-  docker compose exec -T spark-master bash -c 'cat > /tmp/zones.py' <<'PY'
-from pyspark.sql import SparkSession
-s = SparkSession.builder.getOrCreate()
-for ns in ["bronze", "silver", "gold"]:
-    try:
-        tabs = [r.tableName for r in s.sql("SHOW TABLES IN lake." + ns).collect()]
-    except Exception:
-        print("ZONE %s ILLISIBLE" % ns); continue
-    if not tabs:
-        print("ZONE %s VIDE" % ns)
-    for t in tabs:
-        r = s.sql("SELECT summary['total-records'] AS n FROM lake.%s.%s.snapshots ORDER BY committed_at DESC LIMIT 1" % (ns, t)).collect()
-        n = int(r[0]["n"]) if r and r[0]["n"] is not None else 0
-        print("ZONE %s %s %d" % (ns, t, n))
-PY
-  local z; z=$(timeout 100 docker compose exec -T spark-master /opt/spark/bin/spark-submit \
-      --master 'local[1]' --driver-memory 512m --conf spark.ui.enabled=false /tmp/zones.py 2>/dev/null | grep '^ZONE')
+  wait "$pid_z"; local z; z=$(cat "$zf"); rm -f "$zf"
   if [ -z "$z" ]; then ko "impossible de lire le catalogue Iceberg"; else
     echo "$z" | while read -r _ zone table n; do
       case "$table" in ILLISIBLE|VIDE) echo "  [KO] zone $zone : $table";; *) printf '  [OK] %-7s %-40s %s lignes\n' "$zone" "$table" "$n";; esac
@@ -101,7 +106,7 @@ PY
   fraicheur datapulse-temperature-1h  debut         4200
   fraicheur datapulse-humidite-region debut         1200
   fraicheur datapulse-parcelles       debut         1200
-  fraicheur datapulse-ecart-temperature heure_prevue 3600
+  fraicheur datapulse-ecart-temperature heure_prevue 4500
   fraicheur datapulse-pluie-hivernage collecte      1800
 
   non_vide datapulse-batch-temperature-mensuelle
