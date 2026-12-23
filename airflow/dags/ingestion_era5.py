@@ -66,6 +66,7 @@ def lancer_spark(chemin, date, *arguments, memoire_driver="512m"):
         f"--driver-memory {memoire_driver}",
         f"--jars {JARS}",
         "--conf spark.sql.shuffle.partitions=4",
+        "--conf spark.hadoop.dfs.replication=1",
         "--conf spark.sql.catalog.lake=org.apache.iceberg.spark.SparkCatalog",
         "--conf spark.sql.catalog.lake.type=jdbc",
         "--conf spark.sql.catalog.lake.uri=jdbc:postgresql://postgres:5432/iceberg",
