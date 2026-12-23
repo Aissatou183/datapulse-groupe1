@@ -15,6 +15,9 @@ import simulation
 from suivi_livraison import SuiviLivraison
 
 SERVEURS = os.getenv("KAFKA_SERVEURS", "kafka:19092")
+# Plateforme partagée : un seul topic par groupe (KAFKA_TOPIC) ; en local : deux topics
+TOPIC_CAPTEURS = os.getenv("TOPIC_CAPTEURS") or os.getenv("KAFKA_TOPIC") or "capteurs-parcelles"
+TOPIC_PREVISIONS = os.getenv("TOPIC_PREVISIONS") or os.getenv("KAFKA_TOPIC") or "previsions-meteo"
 NB_PARCELLES = int(os.getenv("NB_PARCELLES", "300"))
 PERIODE_CAPTEUR = 20          # secondes entre deux mesures d'une parcelle
 PERIODE_PREVISION = 900
@@ -57,7 +60,7 @@ def boucle_previsions(producteur):
             messages = previsions.messages_par_region(departements, previsions.appeler_api(departements))
             for m in messages:
                 pluie_par_region[m["region"]] = m["precipitation_mm"] or 0.0
-                envoyer(producteur, "previsions-meteo", m["code_region"], m)
+                envoyer(producteur, TOPIC_PREVISIONS, m["code_region"], m)
             print("Prévisions envoyées : %d régions" % len(messages), flush=True)
         except Exception as e:  # réseau, quota, réponse inattendue : on réessaie
             print("Prévisions indisponibles : %s" % e, flush=True)
@@ -76,7 +79,7 @@ def boucle_capteurs(producteur):
             position += 1
             humidite = simulation.avancer(p, PERIODE_CAPTEUR, pluie_par_region.get(p.region, 0.0),
                                           ACCELERATION, IRRIGATION, alea)
-            envoyer(producteur, "capteurs-parcelles", p.id, {
+            envoyer(producteur, TOPIC_CAPTEURS, p.id, {
                 "id_parcelle": p.id, "code_region": p.code_region, "region": p.region,
                 "horodatage": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
                 "humidite_sol": humidite})

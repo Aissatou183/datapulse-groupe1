@@ -19,10 +19,21 @@ import transformations as T
 from ecriture_es import ecrire
 from index_es import creer_index
 
-KAFKA = "kafka:19092"
-CHECKPOINTS = "hdfs://namenode:8020/checkpoints/streaming/"
-CSV_DEPARTEMENTS = "/opt/ref/departements.csv"
-ERA5 = "lake.bronze.era5_horaire"
+KAFKA = os.getenv("KAFKA_BOOTSTRAP", "kafka:19092")
+CHECKPOINTS = os.getenv("STREAMING_CHECKPOINT_DIR",
+                        "hdfs://namenode:8020/checkpoints/streaming").rstrip("/") + "/"
+CSV_DEPARTEMENTS = os.getenv("CSV_DEPARTEMENTS", "/opt/ref/departements.csv")
+TOPIC_CAPTEURS = os.getenv("TOPIC_CAPTEURS") or os.getenv("KAFKA_TOPIC") or "capteurs-parcelles"
+TOPIC_PREVISIONS = os.getenv("TOPIC_PREVISIONS") or os.getenv("KAFKA_TOPIC") or "previsions-meteo"
+PREFIXE = os.getenv("ICEBERG_NAMESPACE_PREFIX", "")   # "g1_" sur la plateforme partagée
+
+
+def table_lake(nom):
+    """lake.bronze.x -> lake.<préfixe>bronze.x"""
+    return nom.replace("lake.", "lake." + PREFIXE, 1)
+
+
+ERA5 = table_lake("lake.bronze.era5_horaire")
 # Elasticsearch (vue du tableau de bord) est écrit à chaque lot ; le gold Iceberg, moins urgent,
 # n'est fusionné qu'à cette période (secondes) pour ne pas retarder la vue.
 PERIODE_GOLD = int(os.getenv("PERIODE_GOLD", "300"))
@@ -54,10 +65,10 @@ TABLES = {
 
 def creer_tables(spark):
     for espace in ("bronze", "silver", "gold"):
-        spark.sql("CREATE NAMESPACE IF NOT EXISTS lake." + espace)
+        spark.sql("CREATE NAMESPACE IF NOT EXISTS lake." + PREFIXE + espace)
     for nom, (colonnes, partition) in TABLES.items():
         spark.sql("CREATE TABLE IF NOT EXISTS %s (%s) USING iceberg PARTITIONED BY (%s)"
-                  % (nom, colonnes, partition))
+                  % (table_lake(nom), colonnes, partition))
 
 
 def fusionner(df, table, cles):
@@ -67,7 +78,7 @@ def fusionner(df, table, cles):
     condition = " AND ".join("t.%s = s.%s" % (c, c) for c in cles)
     df.sparkSession.sql(
         "MERGE INTO %s t USING %s s ON %s WHEN MATCHED THEN UPDATE SET * "
-        "WHEN NOT MATCHED THEN INSERT *" % (table, vue, condition))
+        "WHEN NOT MATCHED THEN INSERT *" % (table_lake(table), vue, condition))
 
 
 @contextmanager
@@ -248,7 +259,7 @@ def ajouter(df, nom, table):
     return (df.writeStream.queryName(nom).format("iceberg").outputMode("append")
             .option("fanout-enabled", "true")
             .option("checkpointLocation", CHECKPOINTS + nom)
-            .trigger(processingTime="2 minutes").toTable(table))
+            .trigger(processingTime="2 minutes").toTable(table_lake(table)))
 
 
 def agreger(df, nom, fonction):
@@ -258,18 +269,18 @@ def agreger(df, nom, fonction):
 
 
 def main():
-    spark = (SparkSession.builder.appName("datapulse_streaming")
+    spark = (SparkSession.builder.appName("datapulse_streaming").config("spark.sql.session.timeZone", "UTC")
              .config("spark.sql.shuffle.partitions", "3").getOrCreate())
     spark.sparkContext.setLogLevel("WARN")
     spark.streams.addListener(Ecoute())
     creer_index()
     creer_tables(spark)
 
-    brut = source(spark, "capteurs-parcelles,previsions-meteo").select(
+    brut = source(spark, ",".join(sorted({TOPIC_CAPTEURS, TOPIC_PREVISIONS}))).select(
         "topic", "partition", "offset", F.col("key").cast("string").alias("cle"),
         F.col("value").cast("string").alias("value"), F.col("timestamp").alias("horodatage_kafka"))
-    capteurs = T.lire_capteurs(source(spark, "capteurs-parcelles"))
-    previsions = T.lire_previsions(source(spark, "previsions-meteo"))
+    capteurs = T.lire_capteurs(source(spark, TOPIC_CAPTEURS))
+    previsions = T.lire_previsions(source(spark, TOPIC_PREVISIONS))
 
     ajouter(brut, "bronze", "lake.bronze.kafka_brut")
     ajouter(capteurs, "silver_capteurs", "lake.silver.capteurs")
