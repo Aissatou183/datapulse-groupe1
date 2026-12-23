@@ -6,8 +6,18 @@ Code de sortie 1 si un controle echoue (le DAG Airflow echoue alors et declenche
 import sys
 
 from charger_bronze import creer_session
+import os
+import re
 
-TABLE = "lake.bronze.era5_horaire"
+
+def lake(texte):
+    """Sur la plateforme partagée, lake.bronze devient lake.g1_bronze ; en local, rien ne change."""
+    groupe = re.search(r"/groupes/(g\d)/", __file__)
+    prefixe = os.getenv("ICEBERG_NAMESPACE_PREFIX") or (groupe.group(1) + "_" if groupe else "")
+    return re.sub(r"\blake\.(?=bronze|silver|gold)", "lake." + prefixe, texte)
+
+
+TABLE = lake("lake.bronze.era5_horaire")
 
 
 def controler(date_execution):

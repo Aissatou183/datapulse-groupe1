@@ -29,4 +29,5 @@ def supervision_streaming():
     verifier_fraicheur()
 
 
-supervision_streaming()
+if "/groupes/" not in __file__:
+    supervision_streaming()

@@ -19,6 +19,16 @@ import sys
 from datetime import datetime
 
 from pyspark.sql import DataFrame, SparkSession, Window, functions as F
+import os
+import re
+
+
+def lake(texte):
+    """Sur la plateforme partagée, lake.bronze devient lake.g1_bronze ; en local, rien ne change."""
+    groupe = re.search(r"/groupes/(g\d)/", __file__)
+    prefixe = os.getenv("ICEBERG_NAMESPACE_PREFIX") or (groupe.group(1) + "_" if groupe else "")
+    return re.sub(r"\blake\.(?=bronze|silver|gold)", "lake." + prefixe, texte)
+
 
 SEUIL_FORTE_CHALEUR = 40.0  # °C, seuil choisi par le groupe
 
@@ -103,18 +113,18 @@ def build_ind_forte_chaleur(fait: DataFrame, dep_reg: DataFrame, dim_temps: Data
 def traiter(spark, date_execution: str) -> None:
     """Recalcule les trois tables d'indicateurs. Relançable."""
     datetime.strptime(date_execution, "%Y-%m-%d")  # erreur si le format est faux
-    fait = spark.table("lake.gold.fait_meteo_horaire")
-    dim_temps = spark.table("lake.gold.dim_temps")
-    dep_reg = departement_region(spark.table("lake.gold.dim_departement"),
-                                 spark.table("lake.gold.dim_region"))
+    fait = spark.table(lake("lake.gold.fait_meteo_horaire"))
+    dim_temps = spark.table(lake("lake.gold.dim_temps"))
+    dep_reg = departement_region(spark.table(lake("lake.gold.dim_departement")),
+                                 spark.table(lake("lake.gold.dim_region")))
     tables = {
         "ind_temperature_mensuelle": build_ind_temperature_mensuelle(fait, dep_reg, dim_temps),
         "ind_pluie_hivernage": build_ind_pluie_hivernage(fait, dep_reg, dim_temps),
         "ind_forte_chaleur": build_ind_forte_chaleur(fait, dep_reg, dim_temps),
     }
     for nom, df in tables.items():
-        df.writeTo("lake.gold." + nom).createOrReplace()
-        print(f"gold.{nom} : {spark.table('lake.gold.' + nom).count()} lignes")
+        df.writeTo(lake("lake.gold.") + nom).createOrReplace()
+        print(lake(f"gold.{nom} : {spark.table('lake.gold.' + nom).count()} lignes"))
 
 
 if __name__ == "__main__":
