@@ -268,6 +268,31 @@ def agreger(df, nom, fonction):
             .trigger(processingTime="30 seconds").start())
 
 
+def superviser(demarreurs, pause=10, fenetre=600, maximum=5):
+    """Relance seule la requête arrêtée, sans redémarrer les autres.
+
+    Contournement du bug SPARK-55271 (Spark 4.1.1) : quand un lot inachevé est rejoué depuis
+    le checkpoint, KafkaMicroBatchStream.metrics() lève une NullPointerException. Arrêter tout
+    le job interrompait les autres requêtes en plein lot et entretenait une boucle de pannes.
+    Au-delà de `maximum` échecs d'une requête en `fenetre` secondes, le job s'arrête.
+    """
+    requetes = {nom: demarrer() for nom, demarrer in demarreurs.items()}
+    echecs = {nom: [] for nom in demarreurs}
+    while True:
+        time.sleep(pause)
+        for nom, requete in list(requetes.items()):
+            if requete.isActive:
+                continue
+            erreur = requete.exception()
+            maintenant = time.time()
+            echecs[nom] = [t for t in echecs[nom] if maintenant - t < fenetre] + [maintenant]
+            if len(echecs[nom]) > maximum:
+                raise RuntimeError("Requête %s : trop d'échecs, arrêt du job. %s" % (nom, erreur))
+            print("RELANCE requete=%s echec=%d cause=%s"
+                  % (nom, len(echecs[nom]), str(erreur).split("\n")[0][:300]), flush=True)
+            requetes[nom] = demarreurs[nom]()
+
+
 def main():
     spark = (SparkSession.builder.appName("datapulse_streaming").config("spark.sql.session.timeZone", "UTC")
              .config("spark.sql.shuffle.partitions", "3").getOrCreate())
@@ -282,16 +307,18 @@ def main():
     capteurs = T.lire_capteurs(source(spark, TOPIC_CAPTEURS))
     previsions = T.lire_previsions(source(spark, TOPIC_PREVISIONS))
 
-    ajouter(brut, "bronze", "lake.bronze.kafka_brut")
-    ajouter(capteurs, "silver_capteurs", "lake.silver.capteurs")
-    agreger(T.humidite_parcelle(capteurs), "parcelles", traiter_parcelles)
-    agreger(T.humidite_region(capteurs), "humidite_region", traiter_humidite_region)
-    agreger(T.temperature_max(previsions), "temperature_1h", traiter_temperature)
-    (previsions.writeStream.queryName("croises").foreachBatch(traiter_croises)
-     .option("checkpointLocation", CHECKPOINTS + "croises")
-     .trigger(processingTime="30 seconds").start())
-
-    spark.streams.awaitAnyTermination()  # une requête en échec arrête le job ; Docker le relance
+    superviser({
+        "bronze": lambda: ajouter(brut, "bronze", "lake.bronze.kafka_brut"),
+        "silver_capteurs": lambda: ajouter(capteurs, "silver_capteurs", "lake.silver.capteurs"),
+        "parcelles": lambda: agreger(T.humidite_parcelle(capteurs), "parcelles", traiter_parcelles),
+        "humidite_region": lambda: agreger(
+            T.humidite_region(capteurs), "humidite_region", traiter_humidite_region),
+        "temperature_1h": lambda: agreger(
+            T.temperature_max(previsions), "temperature_1h", traiter_temperature),
+        "croises": lambda: (previsions.writeStream.queryName("croises").foreachBatch(traiter_croises)
+                            .option("checkpointLocation", CHECKPOINTS + "croises")
+                            .trigger(processingTime="30 seconds").start()),
+    })
 
 
 if __name__ == "__main__":
