@@ -124,7 +124,7 @@ def traiter(spark, date_execution: str) -> None:
     }
     for nom, df in tables.items():
         df.writeTo(lake("lake.gold.") + nom).createOrReplace()
-        print(lake(f"gold.{nom} : {spark.table('lake.gold.' + nom).count()} lignes"))
+        print(lake(f"gold.{nom} : {spark.table(lake('lake.gold.') + nom).count()} lignes"))
 
 
 if __name__ == "__main__":
