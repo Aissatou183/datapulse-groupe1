@@ -146,4 +146,6 @@ def ingestion_era5():
         date = publication(nom)(date)
 
 
-ingestion_era5()
+# Version locale (Docker) seulement : sur la plateforme partagée, voir g1_batch.py
+if "/groupes/" not in __file__:
+    ingestion_era5()

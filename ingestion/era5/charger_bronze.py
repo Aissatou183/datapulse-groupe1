@@ -9,13 +9,33 @@ import os
 import sys
 
 from pyspark.sql import SparkSession, functions as F
+import re
+
+
+def lake(texte):
+    """Sur la plateforme partagée, lake.bronze devient lake.g1_bronze ; en local, rien ne change."""
+    groupe = re.search(r"/groupes/(g\d)/", __file__)
+    prefixe = os.getenv("ICEBERG_NAMESPACE_PREFIX") or (groupe.group(1) + "_" if groupe else "")
+    return re.sub(r"\blake\.(?=bronze|silver|gold)", "lake." + prefixe, texte)
+
 
 JARS = "/opt/jars/iceberg-spark-runtime-3.5_2.12-1.10.2.jar,/opt/jars/postgresql-42.7.8.jar"
 VARS = ["temperature_2m", "relative_humidity_2m", "precipitation",
         "soil_moisture_0_to_7cm", "et0_fao_evapotranspiration"]
 
 
+def groupe_plateforme():
+    g = re.search(r"/groupes/(g\d)/", __file__)
+    return g.group(1) if g else None
+
+
 def creer_session():
+    if groupe_plateforme():
+        # Cluster partagé : maître, jars et catalogue « lake » sont déjà configurés
+        return (SparkSession.builder.appName(groupe_plateforme() + "_bronze_era5")
+                .config("spark.sql.session.timeZone", "UTC")
+                .config("spark.sql.defaultCatalog", "lake")
+                .getOrCreate())
     return (SparkSession.builder.appName("bronze_era5").master("local[1]")
             .config("spark.driver.memory", "512m")
             .config("spark.sql.shuffle.partitions", "4")
@@ -34,8 +54,8 @@ def creer_session():
 
 
 def creer_table(spark):
-    spark.sql("CREATE NAMESPACE IF NOT EXISTS lake.bronze")
-    spark.sql("""
+    spark.sql(lake("CREATE NAMESPACE IF NOT EXISTS lake.bronze"))
+    spark.sql(lake("""
         CREATE TABLE IF NOT EXISTS lake.bronze.era5_horaire (
             departement STRING, latitude DOUBLE, longitude DOUBLE,
             heure_iso STRING,
@@ -43,13 +63,14 @@ def creer_table(spark):
             soil_moisture_0_to_7cm DOUBLE, et0_fao_evapotranspiration DOUBLE,
             fichier_source STRING, date_ingestion STRING, annee INT)
         USING iceberg
-        PARTITIONED BY (annee)""")
+        PARTITIONED BY (annee)"""))
 
 
 def charger(date_execution):
     spark = creer_session()
     creer_table(spark)
-    chemin = f"hdfs://namenode:8020/datalake/bronze/era5/date={date_execution}/*.json"
+    racine = "/datalake/%s/bronze" % groupe_plateforme() if groupe_plateforme() else "/datalake/bronze"
+    chemin = f"hdfs://namenode:8020{racine}/era5/date={date_execution}/*.json"
     brut = spark.read.option("multiLine", True).json(chemin)
 
     zip_cols = F.arrays_zip(F.col("hourly.time"), *[F.col(f"hourly.{v}") for v in VARS])
@@ -68,13 +89,13 @@ def charger(date_execution):
           .drop("d"))
     df.createOrReplaceTempView("source_era5")
 
-    spark.sql("""
+    spark.sql(lake("""
         MERGE INTO lake.bronze.era5_horaire t
         USING source_era5 s
         ON t.departement = s.departement AND t.heure_iso = s.heure_iso AND t.annee = s.annee
         WHEN MATCHED THEN UPDATE SET *
-        WHEN NOT MATCHED THEN INSERT *""")
-    n = spark.sql("SELECT COUNT(*) AS n FROM lake.bronze.era5_horaire").first()["n"]
+        WHEN NOT MATCHED THEN INSERT *"""))
+    n = spark.sql(lake("SELECT COUNT(*) AS n FROM lake.bronze.era5_horaire")).first()["n"]
     print(f"Table bronze.era5_horaire : {n} lignes apres chargement de date={date_execution}")
     spark.stop()
 
