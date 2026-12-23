@@ -6,7 +6,19 @@ import time
 import urllib.error
 import urllib.request
 
-URL = os.getenv("ES_URL", "http://elasticsearch:9200")
+URL = os.getenv("ELASTICSEARCH_URL") or os.getenv("ES_URL", "http://elasticsearch:9200")
+PREFIXE = os.getenv("ES_INDEX_PREFIX", "datapulse-")   # "g1-" sur la plateforme partagée
+
+
+def nom_index(nom):
+    return nom.replace("datapulse-", PREFIXE, 1)
+
+
+def entetes():
+    utilisateur = os.getenv("ES_USERNAME", "elastic")
+    secret = os.getenv("ES_PASSWORD") or os.environ["ELASTIC_PASSWORD"]
+    jeton = base64.b64encode((utilisateur + ":" + secret).encode()).decode()
+    return {"Authorization": "Basic " + jeton, "Content-Type": "application/json"}
 
 _K = {"type": "keyword"}
 _D = {"type": "date"}
@@ -44,11 +56,9 @@ INDEX = {
 
 
 def _requete(methode, chemin, corps=None):
-    jeton = base64.b64encode(("elastic:" + os.environ["ELASTIC_PASSWORD"]).encode()).decode()
     req = urllib.request.Request(
         URL + chemin, method=methode,
-        data=json.dumps(corps).encode() if corps else None,
-        headers={"Authorization": "Basic " + jeton, "Content-Type": "application/json"})
+        data=json.dumps(corps).encode() if corps else None, headers=entetes())
     with urllib.request.urlopen(req, timeout=30) as r:
         return r.status
 
@@ -58,13 +68,17 @@ def creer_index(essais=60):
         try:
             _requete("GET", "/_cluster/health")
             break
+        except urllib.error.HTTPError as e:
+            if e.code == 403:        # compte de groupe sans droit sur le cluster : le serveur répond
+                break
+            raise
         except (urllib.error.URLError, OSError):
             if essai == essais - 1:
                 raise
             time.sleep(5)
     for nom, champs in INDEX.items():
         try:
-            _requete("PUT", "/" + nom, {
+            _requete("PUT", "/" + nom_index(nom), {
                 "settings": {"number_of_shards": 1, "number_of_replicas": 0},
                 "mappings": {"properties": champs}})
             print("Index créé : " + nom)
