@@ -1,6 +1,6 @@
 # GRADING – Groupe 1 – Thème T2 (Climat et agriculture au Sénégal)
 
-Plateforme accessible du **dimanche 20 décembre 2026 au 19 janvier 2027** (J à J+30).
+Plateforme en ligne : **[À COMPLÉTER : date de mise en ligne]**, jusqu'à J+30 après la date limite de rendu.
 Les identifiants sont dans l'annexe confidentielle du rapport (`BigData_G1_Identifiants.pdf`).
 Remplacer `<domaine>` par le domaine indiqué dans le message de rendu.
 
@@ -64,7 +64,7 @@ dans le rapport, chapitre 6, et dans la vidéo). Commande type :
 |----------|-----------|
 | Étape 1 – ingestion batch | `airflow/dags/` (DAG `ingestion_era5`), `ingestion/era5/` |
 | Étape 2 – producteur Kafka | `ingestion/producteur/` |
-| Étape 3 – lakehouse Iceberg | `sql/` (DDL), `infra/spark/` (catalogue JDBC) |
+| Étape 3 – lakehouse Iceberg | `sql/ddl_iceberg.sql` (DDL), `infra/spark/` (catalogue JDBC) |
 | Étape 4 – traitements batch | `spark/batch/`, `mapreduce/` |
 | Étape 5 – temps réel | `spark/streaming/streaming.py` |
 | Étape 6 – restitution | `serving/` (modèle Elasticsearch : `serving/README.md`) |

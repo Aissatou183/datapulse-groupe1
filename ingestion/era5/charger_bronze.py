@@ -20,6 +20,7 @@ def creer_session():
             .config("spark.driver.memory", "512m")
             .config("spark.sql.shuffle.partitions", "4")
             .config("spark.jars", JARS)
+            .config("spark.hadoop.dfs.replication", "1")
             .config("spark.sql.session.timeZone", "UTC")
             .config("spark.sql.extensions", "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions")
             .config("spark.sql.catalog.lake", "org.apache.iceberg.spark.SparkCatalog")
