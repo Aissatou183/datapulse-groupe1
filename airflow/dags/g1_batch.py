@@ -1,6 +1,6 @@
 """DAG de la plateforme partagée UASZ (Airflow) : ERA5 -> bronze -> contrôles -> silver -> gold.
 
-Défini uniquement quand le fichier est dans /groupes/gN/. En local : voir ingestion_era5.py.
+Défini uniquement sur le serveur (fichier lu sous /opt/airflow/dags/gN/ ou /groupes/gN/). En local : voir ingestion_era5.py.
 Paramètres :
   annees : années à télécharger (vide = année courante) ;
   depot  : date AAAA-MM-JJ d'un dossier déjà présent dans HDFS (aucun téléchargement).
@@ -16,11 +16,21 @@ import pendulum
 from airflow.providers.apache.spark.operators.spark_submit import SparkSubmitOperator
 from airflow.sdk import DAG, Param, task
 
-TROUVE = re.search(r"/groupes/(g\d)/", __file__)
+# Sur le serveur, Airflow lit ce fichier sous /opt/airflow/dags/gN/ (et non plus sous
+# /groupes/gN/). On accepte les deux formes ; en local (airflow/dags/g1_batch.py), aucune
+# ne correspond, donc aucun DAG n'est créé.
+TROUVE = re.search(r"/(?:groupes|dags)/(g\d)/", __file__)
 
 if TROUVE:
     G = TROUVE.group(1)
-    RACINE = Path(__file__).resolve().parents[2]
+    # Racine du dépôt cloné par le serveur (fiche des conventions, section 4.3) :
+    # /opt/datapulse/groupes/gN. Si le fichier est encore lu depuis le dépôt lui-même
+    # (.../groupes/gN/airflow/dags/), on remonte de deux dossiers comme avant.
+    _CHEMIN = Path(__file__).resolve()
+    if f"/groupes/{G}/" in _CHEMIN.as_posix():
+        RACINE = _CHEMIN.parents[2]
+    else:
+        RACINE = Path("/opt/datapulse/groupes") / G
     DATE = "{{ ti.xcom_pull(task_ids='deposer_hdfs') }}"
 
     def alerter(context):

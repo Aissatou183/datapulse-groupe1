@@ -9,7 +9,10 @@ from datetime import timedelta
 import pendulum
 from airflow.sdk import DAG, task
 
-TROUVE = re.search(r"/groupes/(g\d)/", __file__)
+# Sur le serveur, Airflow lit ce fichier sous /opt/airflow/dags/gN/ (et non plus sous
+# /groupes/gN/). On accepte les deux formes ; en local (airflow/dags/g1_batch.py), aucune
+# ne correspond, donc aucun DAG n'est créé.
+TROUVE = re.search(r"/(?:groupes|dags)/(g\d)/", __file__)
 AGE_MAXIMAL_MIN = 15
 
 if TROUVE:
