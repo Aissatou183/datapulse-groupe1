@@ -4,8 +4,8 @@ Défini uniquement sur le serveur (fichier lu sous /opt/airflow/dags/gN/ ou /gro
 Paramètres :
   annees : années à télécharger (vide = année courante) ;
   depot  : date AAAA-MM-JJ d'un dossier déjà présent dans HDFS (aucun téléchargement).
-La publication des indicateurs dans Elasticsearch sera ajoutée quand le moyen de fournir
-le compte du groupe aux tâches Airflow sera connu.
+Les trois tables d'indicateurs sont ensuite publiées dans Elasticsearch (index g1-batch-*),
+avec le compte du groupe lu dans les variables Airflow gN_es_username / gN_es_password.
 """
 import re
 import sys
@@ -57,18 +57,47 @@ if TROUVE:
                 telecharger.deposer_annee(int(annee), date)
             return date
 
-        def spark(nom, fichier):
+        def spark(nom, fichier, arguments=None, env=None):
+            # arguments : paramètres du script (par défaut, la date du dépôt HDFS).
+            # env : variables d'environnement transmises au driver Spark (secrets compris).
             return SparkSubmitOperator(
-                task_id=nom, application=str(RACINE / fichier), application_args=[DATE],
+                task_id=nom, application=str(RACINE / fichier),
+                application_args=arguments if arguments is not None else [DATE],
                 name=f"{G}_{nom}", pool="spark", conf={"spark.hadoop.dfs.replication": "1"},
-                execution_timeout=timedelta(hours=2))
+                env_vars=env, execution_timeout=timedelta(hours=2))
+
+        # Compte Elasticsearch du groupe (section 4 de la fiche des conventions). Les valeurs
+        # sont lues par Airflow au lancement de la tâche et masquées dans les journaux.
+        # Les accolades sont doublées car on est dans une f-string : Airflow reçoit
+        # « {{ var.value.g1_es_password }} ».
+        ES = {
+            "ES_BULK": "1",                                   # API _bulk (voir ecriture_es.py)
+            "ELASTICSEARCH_URL": "http://elasticsearch:9200",
+            "ES_INDEX_PREFIX": f"{G}-",                       # datapulse-... devient g1-...
+            "ES_USERNAME": f"{{{{ var.value.{G}_es_username }}}}",
+            "ES_PASSWORD": f"{{{{ var.value.{G}_es_password }}}}",
+        }
+
+        def publier(nom, table, index, *cles):
+            # serving/publier_gold.py <table> <index> <colonnes clés> : une ligne de la table
+            # devient un document, identifié par ses colonnes clés (pas de doublon si on relance).
+            return spark(nom, "serving/publier_gold.py",
+                         [f"lake.{G}_gold.{table}", index, *cles], ES)
 
         depot = deposer_hdfs()
         chaine = [spark("charger_iceberg", "ingestion/era5/charger_bronze.py"),
                   spark("controler_qualite", "ingestion/era5/controles_qualite.py"),
                   spark("bronze_to_silver", "spark/batch/bronze_to_silver.py"),
                   spark("silver_to_gold", "spark/batch/silver_to_gold.py"),
-                  spark("indicateurs_batch", "spark/batch/indicateurs_batch.py")]
+                  spark("indicateurs_batch", "spark/batch/indicateurs_batch.py"),
+                  # Publication dans Elasticsearch, l'une après l'autre pour ne prendre
+                  # qu'une place du pool spark partagé par les six groupes.
+                  publier("publier_temperature_mensuelle", "ind_temperature_mensuelle",
+                          "datapulse-batch-temperature-mensuelle", "region", "annee", "mois"),
+                  publier("publier_pluie_hivernage", "ind_pluie_hivernage",
+                          "datapulse-batch-pluie-hivernage", "region", "annee"),
+                  publier("publier_forte_chaleur", "ind_forte_chaleur",
+                          "datapulse-batch-forte-chaleur", "region", "decennie")]
         precedente = depot
         for tache in chaine:
             precedente >> tache

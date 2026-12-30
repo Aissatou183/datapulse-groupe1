@@ -14,8 +14,16 @@ il n'y a donc jamais de doublon, même après une reprise.
 | 1. Température prévue normale ? | 7 | `datapulse-ecart-temperature` | région + heure prévue | Temps `heure_prevue` ; valeur `ecart` (écart à la normale), regroupée par `region` ; `normale` et `temperature_prevue` pour la comparaison |
 | 2. Hivernage en avance ou en retard ? | 8 | `datapulse-pluie-hivernage` | région + date de comparaison | Temps `collecte` ; valeurs `cumul_mm`, `moyenne_mm`, `ecart_pct` ; le champ `situation` vaut `en_avance`, `normal` ou `en_retard` |
 
-Les indicateurs 1 à 3 (batch) seront publiés avec `publier_gold.py` ; leurs index restent à définir
-avec les tables gold d'Ernest.
+Les indicateurs 1 à 3 (batch) sont publiés par `publier_gold.py`, lancé par le DAG `g1_batch_quotidien`
+après `indicateurs_batch` (une tâche par table) :
+
+| Indicateur | Table gold | Index | Clé `doc_id` | Champ de temps |
+|---|---|---|---|---|
+| 1. Température mensuelle | `ind_temperature_mensuelle` | `datapulse-batch-temperature-mensuelle` | région + année + mois | `periode` |
+| 2. Pluie de l'hivernage | `ind_pluie_hivernage` | `datapulse-batch-pluie-hivernage` | région + année | `debut` |
+| 3. Jours de forte chaleur | `ind_forte_chaleur` | `datapulse-batch-forte-chaleur` | région + décennie | `debut` |
+
+Sur la plateforme partagée, `datapulse-` devient `g1-` (par exemple `g1-batch-forte-chaleur`).
 
 À savoir pour les panneaux :
 - Une fenêtre de 15 min est **mise à jour à chaque lot** (toutes les 30 s) tant qu'elle est ouverte :
