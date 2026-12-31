@@ -57,13 +57,26 @@ if TROUVE:
                 telecharger.deposer_annee(int(annee), date)
             return date
 
+        # Réglages Spark communs à toutes les tâches.
+        # - dfs.replication=1 : un seul exemplaire des fichiers dans HDFS (plateforme partagée).
+        # - rowLevelOperationGroupFilter désactivé : avec Spark 4.1.1 + Iceberg, un MERGE INTO
+        #   (ou DELETE/UPDATE) en mode copy-on-write ajoute une sous-requête de filtrage sur la
+        #   table source ; Spark n'arrive pas à la planifier et plante avec
+        #   « [INTERNAL_ERROR] ... No plan for TableReference[...] lake.g1_bronze.era5_horaire ».
+        #   Sans ce filtre, le MERGE donne exactement le même résultat ; il réécrit seulement
+        #   un peu plus de fichiers (sans importance vu la taille de nos tables).
+        CONF_SPARK = {
+            "spark.hadoop.dfs.replication": "1",
+            "spark.sql.optimizer.runtime.rowLevelOperationGroupFilter.enabled": "false",
+        }
+
         def spark(nom, fichier, arguments=None, env=None):
             # arguments : paramètres du script (par défaut, la date du dépôt HDFS).
             # env : variables d'environnement transmises au driver Spark (secrets compris).
             return SparkSubmitOperator(
                 task_id=nom, application=str(RACINE / fichier),
                 application_args=arguments if arguments is not None else [DATE],
-                name=f"{G}_{nom}", pool="spark", conf={"spark.hadoop.dfs.replication": "1"},
+                name=f"{G}_{nom}", pool="spark", conf=CONF_SPARK,
                 env_vars=env, execution_timeout=timedelta(hours=2))
 
         # Compte Elasticsearch du groupe (section 4 de la fiche des conventions). Les valeurs
